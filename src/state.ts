@@ -71,6 +71,7 @@ export class State {
         slack_channel TEXT, slack_ts TEXT, telegram_message_id INTEGER);
       CREATE TABLE IF NOT EXISTS launches (
         client_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, link TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS offers (at INTEGER NOT NULL);
     `);
   }
 
@@ -94,6 +95,16 @@ export class State {
     const row = this.db.prepare("SELECT until FROM cooldowns WHERE key = ?").get(key) as { until: number } | undefined;
     if (row && row.until > now) return false;
     this.db.prepare("INSERT INTO cooldowns (key, until) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET until = excluded.until").run(key, now + ms);
+    return true;
+  }
+
+  /** Returns true (and records an offer) if fewer than `limit` offers were made in the last `windowMs`. limit 0 = unlimited. */
+  takeOfferSlot(limit: number, windowMs: number, now = Date.now()): boolean {
+    if (limit > 0) {
+      const { n } = this.db.prepare("SELECT COUNT(*) AS n FROM offers WHERE at > ?").get(now - windowMs) as { n: number };
+      if (n >= limit) return false;
+    }
+    this.db.prepare("INSERT INTO offers (at) VALUES (?)").run(now);
     return true;
   }
 
@@ -166,5 +177,6 @@ export class State {
     this.db.prepare("DELETE FROM seen WHERE at < ?").run(cutoff);
     this.db.prepare("DELETE FROM cooldowns WHERE until < ?").run(now);
     this.db.prepare("DELETE FROM pings WHERE created_at < ?").run(cutoff);
+    this.db.prepare("DELETE FROM offers WHERE at < ?").run(cutoff);
   }
 }

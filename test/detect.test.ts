@@ -39,11 +39,16 @@ test("isPing: ignores the owner, bots, and the bot DM", () => {
   assert.ok(!isPing(msg({ channel: "DBOT", channel_type: "im", text: `<@${OWNER}>` }), ctx));
 });
 
-test("isPing: DMs count by default and can be turned off", () => {
+test("isPing: DMs and group DMs are off by default, even with a mention", () => {
   const dm = msg({ channel: "D9", channel_type: "im", text: "hello" });
-  assert.ok(isPing(dm, ctx));
-  assert.ok(!isPing(dm, { ...ctx, pings: { ...pings, dmCountsAsPing: false } }));
-  assert.ok(!isPing(msg({ channel: "G9", channel_type: "mpim", text: "hello" }), ctx));
+  const mentionDm = msg({ channel: "D9", channel_type: "im", text: `<@${OWNER}> hi` });
+  const mentionGdm = msg({ channel: "G9", channel_type: "mpim", text: `<@${OWNER}> hi` });
+  assert.ok(!isPing(dm, ctx) && !isPing(mentionDm, ctx) && !isPing(mentionGdm, ctx));
+  const inDms = { ...ctx, pings: { ...pings, inDms: true } };
+  assert.ok(isPing(mentionDm, inDms) && isPing(mentionGdm, inDms));
+  assert.ok(!isPing(dm, inDms));
+  assert.ok(isPing(dm, { ...ctx, pings: { ...pings, inDms: true, dmCountsAsPing: true } }));
+  assert.ok(!isPing(msg({ channel: "G9", channel_type: "mpim", text: "hello" }), inDms));
 });
 
 test("isPing: @here/@channel/@everyone and groups are opt-in", () => {

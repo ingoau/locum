@@ -202,6 +202,21 @@ export async function startLocum(
     return render((await ownerAway()) ? "status_auto_away" : "status_auto_available", common(), opts);
   }
 
+  /**
+   * Tells Telegram when you switch between away and available (from your status or an override).
+   * `silent` just records the current state, for changes the owner was already told about.
+   */
+  async function checkAwayChange(opts: { silent?: boolean } = {}): Promise<void> {
+    if (!telegram || !config.telegram.notifyAwayChanges) return;
+    const away = String(await ownerAway());
+    const last = state.get("last_away");
+    state.set("last_away", away);
+    if (last === undefined || last === away || opts.silent) return;
+    log.info("away state changed", { away });
+    await telegramSend(await statusLine());
+  }
+  const notifyAwayChange = () => void checkAwayChange().catch((e: unknown) => log.warn("away check failed", { error: String(e) }));
+
   const MODES: [OverrideMode, "button_away" | "button_back" | "button_auto", string][] = [
     ["away", "button_away", ACTION.setAway],
     ["back", "button_back", ACTION.setBack],
@@ -383,6 +398,10 @@ export async function startLocum(
       log.info("ping in cooldown", { channel: msg.channel, ts: msg.ts });
       return;
     }
+    if (!state.takeOfferSlot(config.pings.globalLimit, config.pings.globalWindowMinutes * 60_000)) {
+      log.info("global offer limit reached", { channel: msg.channel, ts: msg.ts });
+      return;
+    }
     const ping: PingInfo = {
       channel: msg.channel,
       ts: msg.ts,
@@ -454,6 +473,7 @@ export async function startLocum(
       const cmd = parseOverride(text);
       if (!cmd || !state.markSeen(`owner:${msg.channel}:${msg.ts}`)) return;
       await client.chat.postMessage({ channel: botDm, text: applyOverride(cmd) });
+      notifyAwayChange();
       return;
     }
     const instructions = parsePrefix(text, config.prefix.trigger);
@@ -515,6 +535,7 @@ export async function startLocum(
       await ack();
       if (body.user.id !== ownerId) return;
       applyOverride({ mode });
+      notifyAwayChange();
     });
   }
 
@@ -535,6 +556,7 @@ export async function startLocum(
       if (cmd) {
         const ack = applyOverride(cmd);
         await telegramSend(`${ack}\n\n${await statusLine()}`);
+        await checkAwayChange({ silent: true });
         return;
       }
       // /status, /start, or anything else (e.g. a stale button): show the state and refresh the keyboard.
@@ -549,6 +571,7 @@ export async function startLocum(
       await updateApprovalWith(a.id, "approval_expired");
     }
     state.prune(7 * 24 * 3600_000);
+    await checkAwayChange();
   };
   const timer = setInterval(() => void sweep().catch((e: unknown) => log.error("sweep failed", { error: String(e) })), 60_000);
   await sweep();

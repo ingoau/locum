@@ -22,11 +22,12 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
    - **Slack App Home:** open the app's **Home** tab to see your current state and three buttons. Only you see them; anyone else gets a generic note.
    - **Telegram:** the reply keyboard (the buttons that replace your phone keyboard) shows **Away / Available / Automatic**. `/status` shows your current state.
    - **Text commands:** DM the bot `away`, `away until <date>`, `back` or `auto`, or send Telegram `/away`, `/back`, `/auto`. `away until 2026-12-24` sets `{{return_date}}`, and if the date can be parsed, the override switches itself back to Automatic after that day.
-2. **Ping detection.** A ping is a message from someone else that contains `@you`. DMs to you count too (`pings.dmCountsAsPing`).
+2. **Ping detection.** By default a ping is a direct `@you` mention in a channel, from someone else.
+   - DMs and group DMs are ignored, even with a mention, unless `pings.inDms` is on. With it on, `pings.dmCountsAsPing` also counts DMs without a mention.
    - `@here`, `@channel`, `@everyone` and user-group mentions are ignored unless you turn them on.
    - Locum also ignores bots, your own messages, non-message subtypes (joins, topic changes, …) and edits (unless `pings.includeEdits` is on).
    - Each message is handled only once (deduplicated by channel + ts).
-   - There's a per-person, per-thread cooldown (30 min by default).
+   - There's a per-person, per-thread cooldown (30 min by default), and a global limit across everyone (5 offers per 30 min by default; `pings.globalLimit`, `pings.globalWindowMinutes`).
    - The channel allowlist/blocklist applies.
 3. **The pinger gets an ephemeral message** in the thread where they pinged you, with **sure** and **nah** buttons. It's posted with your user token, so it works in any channel you're in, even ones the bot hasn't joined.
 4. **If they click "sure"**, their ephemeral changes to "ok, sent it on". You then get an **approval request** showing who asked, where, a link, and a preview of their message, with **Approve** and **Ignore** buttons.
@@ -53,7 +54,7 @@ If you post it in a thread, the task works in that thread. Otherwise it gets the
 
 - An empty allowlist means every channel.
 - The blocklist always wins.
-- DMs aren't affected. Use `pings.dmCountsAsPing` and `prefix.inDms` for those.
+- DMs aren't affected. Use `pings.inDms` and `prefix.inDms` for those.
 
 ## How tasks work
 
@@ -122,6 +123,7 @@ There are no slash commands, because those would be visible to everyone.
 1. Create a bot with [@BotFather](https://t.me/BotFather) → `TELEGRAM_BOT_TOKEN`.
 2. Send the bot a message, then open `https://api.telegram.org/bot<token>/getUpdates` and copy `message.chat.id` → `TELEGRAM_CHAT_ID`.
 3. Once Locum is running, send `/status` to get the keyboard.
+4. Locum checks your status every minute and messages you whenever you switch between away and available, whether from your Slack status or an override made in Slack. Turn this off with `telegram.notifyAwayChanges` (env `LOCUM_NOTIFY_AWAY_CHANGES=false`).
 
 ### 3. Configure and run
 

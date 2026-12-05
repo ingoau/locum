@@ -13,9 +13,9 @@
   },
   // What counts as someone pinging you.
   "pings": {
-    // A DM to you counts as a ping even without an @mention.
+    // A DM to you counts as a ping even without an @mention. Needs inDms.
     // Env: LOCUM_DM_COUNTS_AS_PING
-    "dmCountsAsPing": true,
+    "dmCountsAsPing": false,
     // Count @here.
     // Env: LOCUM_PING_HERE
     "here": false,
@@ -31,9 +31,18 @@
     // Also react when a message is edited to add a mention.
     // Env: LOCUM_INCLUDE_EDITS
     "includeEdits": false,
+    // Count pings in DMs and group DMs at all (even @mentions). Off = channels only.
+    // Env: LOCUM_PING_IN_DMS
+    "inDms": false,
     // Per person, per thread: don't offer the assistant again within this many minutes.
     // Env: LOCUM_COOLDOWN_MINUTES
-    "cooldownMinutes": 30
+    "cooldownMinutes": 30,
+    // Across everyone: offer the assistant at most this many times per window. 0 = no limit.
+    // Env: LOCUM_GLOBAL_LIMIT
+    "globalLimit": 5,
+    // The window for globalLimit, in minutes.
+    // Env: LOCUM_GLOBAL_WINDOW_MINUTES
+    "globalWindowMinutes": 30
   },
   // Where approval requests go. At least one of Slack DM or Telegram must be on.
   "approvals": {
@@ -96,7 +105,9 @@
     "botToken": "",
     // The only chat whose buttons and commands are accepted.
     // Env: TELEGRAM_CHAT_ID
-    "chatId": ""
+    "chatId": "",
+    // Env: LOCUM_NOTIFY_AWAY_CHANGES
+    "notifyAwayChanges": true
   },
   // SQLite state file (dedupe, cooldowns, approvals, T3 token). Created with mode 600.
   // Env: LOCUM_STATE_PATH

@@ -165,7 +165,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     },
   };
 
-  const config = loadConfig({ fileText: "{}", env: { TELEGRAM_BOT_TOKEN: "tg-token", TELEGRAM_CHAT_ID: "42", LOCUM_STATE_PATH: ":memory:" } });
+  const config = loadConfig({ fileText: "{}", env: { TELEGRAM_BOT_TOKEN: "tg-token", TELEGRAM_CHAT_ID: "42", LOCUM_STATE_PATH: ":memory:", LOCUM_PING_IN_DMS: "true", LOCUM_DM_COUNTS_AS_PING: "true", LOCUM_GLOBAL_LIMIT: "0" } });
   const state = new State(":memory:");
   const stop = await startLocum(config, { appToken: "xapp-1", botToken: "xoxb-1", userToken: "xoxp-1" }, state, launcher, {
     slackApiUrl: `${base}/api/`,
@@ -284,6 +284,11 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     // --- Manual override: "back" stops offers ---------------------------------------------
     sendEvent({ type: "message", channel: BOT_DM, channel_type: "im", user: OWNER, text: "back", ts: "700.1" });
     await until("override ack", () => calls("chat.postMessage").find((c) => c.args.channel === BOT_DM && String(c.args.text).includes("Welcome back")));
+    // Switching to available from Slack is announced on Telegram, once.
+    const notice = await until("away-change notice", () =>
+      telegram.find((c) => c.method === "sendMessage" && String(c.args.text).startsWith("✅ Available (set manually)")),
+    );
+    assert.deepEqual(keyLabels(notice), ["Away", "Available", "Automatic"]);
     const before = calls("chat.postEphemeral").length;
     sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> are you there?`, ts: "800.1" });
     await settle();
@@ -323,8 +328,9 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     telegramQueue.push({ message: { chat: { id: 42 }, text: "/status" } });
     const panel = await until("status panel", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).startsWith("🤖 Automatic")));
     assert.deepEqual(keyLabels(panel), ["Away", "Available", "Automatic"]);
+    const tgMark = telegram.length;
     telegramQueue.push({ message: { chat: { id: 42 }, text: "Available" } });
-    await until("mode button reply", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("✅ Available (set manually)")));
+    await until("mode button reply", () => telegram.slice(tgMark).find((c) => c.method === "sendMessage" && String(c.args.text).includes("✅ Available (set manually)")));
     assert.equal(JSON.parse(state.get("override") ?? "{}").mode, "back");
     await until("home follows Telegram", () => /Available \(set manually\)/.test((homes().at(-1)?.args.view as typeof view).blocks[0]?.text?.text ?? ""));
 

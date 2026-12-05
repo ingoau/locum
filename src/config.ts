@@ -18,7 +18,12 @@ export interface Config {
     /** User-group IDs (S0123…) whose mentions count as pinging the owner. Empty = ignore group mentions. */
     userGroups: string[];
     includeEdits: boolean;
+    /** Count pings in DMs and group DMs at all (even @mentions). */
+    inDms: boolean;
     cooldownMinutes: number;
+    /** At most this many offers across everyone per window. 0 = no limit. */
+    globalLimit: number;
+    globalWindowMinutes: number;
   };
   approvals: {
     slack: boolean;
@@ -57,6 +62,8 @@ export interface Config {
   telegram: {
     botToken: string;
     chatId: string;
+    /** Message Telegram whenever you switch between away and available. */
+    notifyAwayChanges: boolean;
   };
   statePath: string;
   templates: Templates;
@@ -68,13 +75,16 @@ export const DEFAULT_CONFIG: Config = {
     dndCountsAsAway: false,
   },
   pings: {
-    dmCountsAsPing: true,
+    dmCountsAsPing: false,
     here: false,
     channel: false,
     everyone: false,
     userGroups: [],
     includeEdits: false,
+    inDms: false,
     cooldownMinutes: 30,
+    globalLimit: 5,
+    globalWindowMinutes: 30,
   },
   approvals: { slack: true, expiryHours: 24 },
   channels: { allow: [], block: [] },
@@ -88,7 +98,7 @@ export const DEFAULT_CONFIG: Config = {
     modelOptions: {},
     t3Command: "t3",
   },
-  telegram: { botToken: "", chatId: "" },
+  telegram: { botToken: "", chatId: "", notifyAwayChanges: true },
   statePath: "locum.db",
   templates: DEFAULT_TEMPLATES,
 };
@@ -108,7 +118,10 @@ export const ENV_MAP: [string, string, Kind][] = [
   ["LOCUM_PING_EVERYONE", "pings.everyone", "bool"],
   ["LOCUM_PING_USER_GROUPS", "pings.userGroups", "list"],
   ["LOCUM_INCLUDE_EDITS", "pings.includeEdits", "bool"],
+  ["LOCUM_PING_IN_DMS", "pings.inDms", "bool"],
   ["LOCUM_COOLDOWN_MINUTES", "pings.cooldownMinutes", "number"],
+  ["LOCUM_GLOBAL_LIMIT", "pings.globalLimit", "number"],
+  ["LOCUM_GLOBAL_WINDOW_MINUTES", "pings.globalWindowMinutes", "number"],
   ["SLACK_APPROVALS", "approvals.slack", "bool"],
   ["LOCUM_APPROVAL_EXPIRY_HOURS", "approvals.expiryHours", "number"],
   ["LOCUM_PREFIX", "prefix.trigger", "string"],
@@ -125,6 +138,7 @@ export const ENV_MAP: [string, string, Kind][] = [
   ["LOCUM_T3_COMMAND", "launcher.t3Command", "string"],
   ["TELEGRAM_BOT_TOKEN", "telegram.botToken", "string"],
   ["TELEGRAM_CHAT_ID", "telegram.chatId", "string"],
+  ["LOCUM_NOTIFY_AWAY_CHANGES", "telegram.notifyAwayChanges", "bool"],
   ["LOCUM_STATE_PATH", "statePath", "string"],
 ];
 
@@ -291,6 +305,8 @@ export function loadConfig(opts: LoadOptions = {}): Config {
   }
   if (!config.prefix.trigger.trim()) errors.push("prefix.trigger must not be empty");
   if (config.pings.cooldownMinutes < 0) errors.push("pings.cooldownMinutes must be >= 0");
+  if (config.pings.globalLimit < 0) errors.push("pings.globalLimit must be >= 0");
+  if (config.pings.globalWindowMinutes <= 0) errors.push("pings.globalWindowMinutes must be > 0");
   if (config.approvals.expiryHours <= 0) errors.push("approvals.expiryHours must be > 0");
   if (Boolean(config.telegram.botToken) !== Boolean(config.telegram.chatId)) {
     errors.push("Telegram needs both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID");
