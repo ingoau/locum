@@ -445,6 +445,7 @@ export async function startLocum(
         title: render("task_title", { ...vars, requester_name: ownerName, message_text: instructions }),
         message: render("task_prompt_prefix", vars),
         clientRequestId: `${msg.channel}:${msg.ts}`,
+        runtimeMode: config.launcher.prefixRuntimeMode || undefined,
       });
       await ephemeral(render("prefix_task_started", { ...vars, task_link: task.link }, { slack: true }));
     } catch (e) {

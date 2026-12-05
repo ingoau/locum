@@ -167,7 +167,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     },
   };
 
-  const config = loadConfig({ fileText: "{}", env: { TELEGRAM_BOT_TOKEN: "tg-token", TELEGRAM_CHAT_ID: "42", LOCUM_STATE_PATH: ":memory:", LOCUM_DM_COUNTS_AS_PING: "true", LOCUM_PER_USER_LIMIT: "0" } });
+  const config = loadConfig({ fileText: "{}", env: { TELEGRAM_BOT_TOKEN: "tg-token", TELEGRAM_CHAT_ID: "42", LOCUM_STATE_PATH: ":memory:", LOCUM_DM_COUNTS_AS_PING: "true", LOCUM_PER_USER_LIMIT: "0", LOCUM_T3_PREFIX_RUNTIME_MODE: "full-access" } });
   const state = new State(":memory:");
   const stop = await startLocum(config, { appToken: "xapp-1", botToken: "xoxb-1", userToken: "xoxp-1" }, state, launcher, {
     slackApiUrl: `${base}/api/`,
@@ -280,6 +280,8 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: OWNER, text: "!a summarise the decision", ts: "500.2", thread_ts: "500.1" });
     await until("prefix launch", () => launches[1]);
     assert.equal(launches[1]?.clientRequestId, "C1:500.2");
+    assert.equal(launches[1]?.runtimeMode, "full-access", "prefix tasks use their own runtime mode");
+    assert.equal(launches[0]?.runtimeMode, undefined, "ping tasks use the default runtime mode");
     assert.match(launches[1]?.message ?? "", /summarise the decision/);
     assert.match(launches[1]?.message ?? "", /archives\/C1\/p5001/);
     const ownerEph = await until("owner ephemeral", () => calls("chat.postEphemeral").find((c) => c.args.user === OWNER));

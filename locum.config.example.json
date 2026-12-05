@@ -82,6 +82,9 @@
     // One of "approval-required", "auto-accept-edits", "auto", "full-access".
     // Env: LOCUM_T3_RUNTIME_MODE
     "runtimeMode": "auto",
+    // Runtime mode for prefix (!a) tasks, same choices. Empty = same as runtimeMode.
+    // Env: LOCUM_T3_PREFIX_RUNTIME_MODE
+    "prefixRuntimeMode": "",
     // Provider instance ID, e.g. "claudeAgent" or "codex". Needs model. Empty = T3 default.
     // Env: LOCUM_T3_PROVIDER
     "provider": "",

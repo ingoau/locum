@@ -33,6 +33,7 @@ const COMMENTS: Record<string, string> = {
   "launcher.url": "T3 Code server URL. Empty = read it from ~/.t3/userdata/server-runtime.json, falling back to http://127.0.0.1:3773.",
   "launcher.project": '"scratch" (a fresh No-project folder per task), a T3 project ID, or a path inside a T3 project.',
   "launcher.runtimeMode": 'One of "approval-required", "auto-accept-edits", "auto", "full-access".',
+  "launcher.prefixRuntimeMode": 'Runtime mode for prefix (!a) tasks, same choices. Empty = same as runtimeMode.',
   "launcher.provider": 'Provider instance ID, e.g. "claudeAgent" or "codex". Needs model. Empty = T3 default.',
   "launcher.model": "Model slug. Empty = the project's default model.",
   "launcher.modelOptions": 'Model options, e.g. { "effort": "high" }. Needs model.',

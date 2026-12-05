@@ -48,6 +48,8 @@ export interface Config {
     /** "scratch", a T3 project ID, or a path inside a T3 project. */
     project: string;
     runtimeMode: RuntimeMode;
+    /** Runtime mode for prefix (!a) tasks. Empty = same as runtimeMode. */
+    prefixRuntimeMode: RuntimeMode | "";
     /** Provider instance ID, e.g. "claudeAgent" or "codex". Empty = T3's default. */
     provider: string;
     /** Model slug. Empty = the project's default model. */
@@ -90,6 +92,7 @@ export const DEFAULT_CONFIG: Config = {
     url: "",
     project: "scratch",
     runtimeMode: "auto",
+    prefixRuntimeMode: "",
     provider: "",
     model: "",
     modelOptions: {},
@@ -128,6 +131,7 @@ export const ENV_MAP: [string, string, Kind][] = [
   ["LOCUM_T3_URL", "launcher.url", "string"],
   ["LOCUM_T3_PROJECT", "launcher.project", "string"],
   ["LOCUM_T3_RUNTIME_MODE", "launcher.runtimeMode", "string"],
+  ["LOCUM_T3_PREFIX_RUNTIME_MODE", "launcher.prefixRuntimeMode", "string"],
   ["LOCUM_T3_PROVIDER", "launcher.provider", "string"],
   ["LOCUM_T3_MODEL", "launcher.model", "string"],
   ["LOCUM_T3_MODEL_OPTIONS", "launcher.modelOptions", "kv"],
@@ -292,6 +296,9 @@ export function loadConfig(opts: LoadOptions = {}): Config {
   errors.push(...validateTemplates(config.templates));
   if (!RUNTIME_MODES.includes(config.launcher.runtimeMode)) {
     errors.push(`launcher.runtimeMode must be one of ${RUNTIME_MODES.join(", ")}`);
+  }
+  if (config.launcher.prefixRuntimeMode !== "" && !RUNTIME_MODES.includes(config.launcher.prefixRuntimeMode)) {
+    errors.push(`launcher.prefixRuntimeMode must be empty or one of ${RUNTIME_MODES.join(", ")}`);
   }
   if (config.launcher.model === "" && config.launcher.provider !== "") {
     errors.push("launcher.provider needs launcher.model");

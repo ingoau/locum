@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { Config, RuntimeMode } from "./config.ts";
+import { type Config, RUNTIME_MODES, type RuntimeMode } from "./config.ts";
 import type { State } from "./state.ts";
 import { log } from "./log.ts";
 
@@ -28,6 +28,8 @@ export interface LaunchRequest {
   message: string;
   /** Idempotency key: the same key never starts two threads. */
   clientRequestId: string;
+  /** Overrides launcher.runtimeMode for this task. */
+  runtimeMode?: RuntimeMode;
 }
 
 export interface LaunchResult {
@@ -103,7 +105,7 @@ export class Launcher {
     const args: Record<string, unknown> = {
       title: req.title,
       message: req.message,
-      runtimeMode: this.cfg.runtimeMode,
+      runtimeMode: req.runtimeMode ?? this.cfg.runtimeMode,
       clientRequestId: req.clientRequestId,
       ...(await this.projectArgs()),
     };
@@ -206,13 +208,19 @@ export class Launcher {
     }
   }
 
+  /** The MCP access level to sign in with: the most permissive mode any task may use. */
+  private get access(): RuntimeMode {
+    const modes = [this.cfg.runtimeMode, this.cfg.prefixRuntimeMode || this.cfg.runtimeMode];
+    return modes.reduce((a, b) => (RUNTIME_MODES.indexOf(b) > RUNTIME_MODES.indexOf(a) ? b : a));
+  }
+
   private async token(force = false): Promise<string> {
     const raw = this.state.get("t3_token");
     const stored = raw ? (JSON.parse(raw) as StoredToken) : undefined;
     const usable =
       stored &&
       stored.url === this.url &&
-      stored.access === this.cfg.runtimeMode &&
+      stored.access === this.access &&
       stored.expiresAt - Date.now() > RENEW_BEFORE_MS;
     if (usable && !force) return stored.token;
     const fresh = await this.signIn();
@@ -222,7 +230,7 @@ export class Launcher {
 
   /** Runs T3's MCP OAuth flow, approved by a short-lived local session. */
   private async signIn(): Promise<StoredToken> {
-    const access = this.cfg.runtimeMode;
+    const access = this.access;
     log.info("signing in to T3 Code MCP", { url: this.url, access });
     const json = async (res: Response, step: string) => {
       const text = await res.text();
