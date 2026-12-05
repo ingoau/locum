@@ -58,7 +58,6 @@ export interface PingContext {
 export function isPing(msg: SlackMessage, ctx: PingContext): boolean {
   if (msg.bot_id || !msg.user || msg.user === ctx.ownerId) return false;
   if (msg.channel === ctx.botDmChannel) return false;
-  if (!ctx.pings.inDms && isDirectMessage(msg.channel_type, msg.channel)) return false;
   const text = msg.text ?? "";
   if (mentionsUser(text, ctx.ownerId)) return true;
   if (msg.channel_type === "im" && ctx.pings.dmCountsAsPing) return true;

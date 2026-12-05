@@ -13,7 +13,7 @@
   },
   // What counts as someone pinging you.
   "pings": {
-    // A DM to you counts as a ping even without an @mention. Needs inDms.
+    // A DM to you counts as a ping even without an @mention. @mentions always count, in DMs and group DMs too.
     // Env: LOCUM_DM_COUNTS_AS_PING
     "dmCountsAsPing": false,
     // Count @here.
@@ -31,9 +31,6 @@
     // Also react when a message is edited to add a mention.
     // Env: LOCUM_INCLUDE_EDITS
     "includeEdits": false,
-    // Count pings in DMs and group DMs at all (even @mentions). Off = channels only.
-    // Env: LOCUM_PING_IN_DMS
-    "inDms": false,
     // Per person, per thread: don't offer the assistant again within this many minutes.
     // Env: LOCUM_COOLDOWN_MINUTES
     "cooldownMinutes": 30,

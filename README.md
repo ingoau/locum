@@ -22,8 +22,7 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
    - **Slack App Home:** open the app's **Home** tab to see your current state and three buttons. Only you see them; anyone else gets a generic note.
    - **Telegram:** the reply keyboard (the buttons that replace your phone keyboard) shows **Away / Available / Automatic**. `/status` shows your current state.
    - **Text commands:** DM the bot `away`, `away until <date>`, `back` or `auto`, or send Telegram `/away`, `/back`, `/auto`. `away until 2026-12-24` sets `{{return_date}}`, and if the date can be parsed, the override switches itself back to Automatic after that day.
-2. **Ping detection.** By default a ping is a direct `@you` mention in a channel, from someone else.
-   - DMs and group DMs are ignored, even with a mention, unless `pings.inDms` is on. With it on, `pings.dmCountsAsPing` also counts DMs without a mention.
+2. **Ping detection.** A ping is a direct `@you` mention from someone else, anywhere: channels, DMs and group DMs. A DM without a mention doesn't count unless `pings.dmCountsAsPing` is on (off by default).
    - `@here`, `@channel`, `@everyone` and user-group mentions are ignored unless you turn them on.
    - Locum also ignores bots, your own messages, non-message subtypes (joins, topic changes, …) and edits (unless `pings.includeEdits` is on).
    - Each message is handled only once (deduplicated by channel + ts).
@@ -54,7 +53,7 @@ If you post it in a thread, the task works in that thread. Otherwise it gets the
 
 - An empty allowlist means every channel.
 - The blocklist always wins.
-- DMs aren't affected. Use `pings.inDms` and `prefix.inDms` for those.
+- DMs aren't affected. Use `pings.dmCountsAsPing` and `prefix.inDms` for those.
 
 ## How tasks work
 

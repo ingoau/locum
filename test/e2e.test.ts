@@ -165,7 +165,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     },
   };
 
-  const config = loadConfig({ fileText: "{}", env: { TELEGRAM_BOT_TOKEN: "tg-token", TELEGRAM_CHAT_ID: "42", LOCUM_STATE_PATH: ":memory:", LOCUM_PING_IN_DMS: "true", LOCUM_DM_COUNTS_AS_PING: "true", LOCUM_GLOBAL_LIMIT: "0" } });
+  const config = loadConfig({ fileText: "{}", env: { TELEGRAM_BOT_TOKEN: "tg-token", TELEGRAM_CHAT_ID: "42", LOCUM_STATE_PATH: ":memory:", LOCUM_DM_COUNTS_AS_PING: "true", LOCUM_GLOBAL_LIMIT: "0" } });
   const state = new State(":memory:");
   const stop = await startLocum(config, { appToken: "xapp-1", botToken: "xoxb-1", userToken: "xoxp-1" }, state, launcher, {
     slackApiUrl: `${base}/api/`,

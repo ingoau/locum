@@ -18,8 +18,6 @@ export interface Config {
     /** User-group IDs (S0123…) whose mentions count as pinging the owner. Empty = ignore group mentions. */
     userGroups: string[];
     includeEdits: boolean;
-    /** Count pings in DMs and group DMs at all (even @mentions). */
-    inDms: boolean;
     cooldownMinutes: number;
     /** At most this many offers across everyone per window. 0 = no limit. */
     globalLimit: number;
@@ -81,7 +79,6 @@ export const DEFAULT_CONFIG: Config = {
     everyone: false,
     userGroups: [],
     includeEdits: false,
-    inDms: false,
     cooldownMinutes: 30,
     globalLimit: 5,
     globalWindowMinutes: 30,
@@ -118,7 +115,6 @@ export const ENV_MAP: [string, string, Kind][] = [
   ["LOCUM_PING_EVERYONE", "pings.everyone", "bool"],
   ["LOCUM_PING_USER_GROUPS", "pings.userGroups", "list"],
   ["LOCUM_INCLUDE_EDITS", "pings.includeEdits", "bool"],
-  ["LOCUM_PING_IN_DMS", "pings.inDms", "bool"],
   ["LOCUM_COOLDOWN_MINUTES", "pings.cooldownMinutes", "number"],
   ["LOCUM_GLOBAL_LIMIT", "pings.globalLimit", "number"],
   ["LOCUM_GLOBAL_WINDOW_MINUTES", "pings.globalWindowMinutes", "number"],
