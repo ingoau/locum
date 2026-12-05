@@ -28,8 +28,8 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
    - Each message is handled only once (deduplicated by channel + ts).
    - There's a per-person, per-thread cooldown (30 min by default).
    - The channel allowlist/blocklist applies.
-3. **The pinger gets an ephemeral message** in the thread where they pinged you, with **Hand it over** and **No thanks** buttons. It's posted with your user token, so it works in any channel you're in, even ones the bot hasn't joined.
-4. **If they click "Hand it over"**, their ephemeral changes to a "hang tight" note. You then get an **approval request** showing who asked, where, a link, and a preview of their message, with **Approve** and **Ignore** buttons.
+3. **The pinger gets an ephemeral message** in the thread where they pinged you, with **sure** and **nah** buttons. It's posted with your user token, so it works in any channel you're in, even ones the bot hasn't joined.
+4. **If they click "sure"**, their ephemeral changes to "ok, sent it on". You then get an **approval request** showing who asked, where, a link, and a preview of their message, with **Approve** and **Ignore** buttons.
    - It arrives as a **Slack DM from the bot** (on by default; `SLACK_APPROVALS=false` turns it off) and/or on **Telegram** (when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set; only messages from that chat are accepted).
    - On Telegram, the reply keyboard switches to **Approve / Ignore** for the request. Once it's answered (from Telegram or Slack), you get the outcome, including the task link, as a reply to the request, and the keyboard goes back to **Away / Available / Automatic**. If several requests are waiting, the keyboard answers the newest; when that's done, the next one is sent again so it's clear what the buttons refer to.
    - Answering in one place updates the request everywhere (Approved, Ignored or Expired), so it can't be approved twice.

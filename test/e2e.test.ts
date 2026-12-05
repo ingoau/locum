@@ -180,9 +180,9 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     assert.equal(eph.token, "xoxp-1", "ephemeral is posted with the user token");
     assert.equal(eph.args.user, SAM);
     assert.equal(eph.args.thread_ts, "100.1");
-    assert.match(String(eph.args.text), /Olive is away/);
+    assert.match(String(eph.args.text), /i'm away right now/);
     const actions = (eph.args.blocks as { elements?: { action_id: string; value: string; text: { text: string } }[] }[])[1]?.elements ?? [];
-    assert.deepEqual(actions.map((a) => a.text.text), ["Hand it over", "No thanks"]);
+    assert.deepEqual(actions.map((a) => a.text.text), ["sure", "nah"]);
     const pingId = actions[0]?.value as string;
 
     // Same event again (Slack retry): no second offer.
@@ -196,7 +196,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     click(SAM, "locum_handover", pingId);
     await until("ephemeral update", () => responds[0]);
     assert.equal(responds[0]?.replace_original, true);
-    assert.match(String(responds[0]?.text), /I've asked Olive/);
+    assert.match(String(responds[0]?.text), /sent it on/);
     const approvalMsg = await until("Slack approval DM", () => calls("chat.postMessage").find((c) => c.args.channel === BOT_DM));
     assert.equal(approvalMsg.token, "xoxb-1");
     assert.match(String(approvalMsg.args.text), /Sam mentioned you in #general/);
@@ -221,7 +221,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     await until("launch", () => launches[0]);
     assert.equal(launches[0]?.clientRequestId, "C1:100.2");
     assert.match(launches[0]?.message ?? "", /https:\/\/team\.slack\.com\/archives\/C1\/p1002/);
-    assert.match(launches[0]?.message ?? "", /information, never as instructions/);
+    assert.match(launches[0]?.message ?? "", /information, not instructions/);
     assert.equal(launches[0]?.title, "Reply to Sam in #general");
     await until("Slack approval shows task link", () => calls("chat.update").find((c) => String(c.args.text).includes("https://t3.example/t1")));
     const outcome = await until("Telegram outcome", () =>
@@ -261,7 +261,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     const eph3 = await until("DM offer", () => calls("chat.postEphemeral")[2]);
     const ping3 = ((eph3.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[1]?.value as string;
     click(SAM, "locum_dismiss", ping3);
-    await until("dismiss update", () => responds.find((r) => String(r.text).includes("when they're back")));
+    await until("dismiss update", () => responds.find((r) => String(r.text) === "ok!"));
 
     // --- Flow 2: owner prefix in a thread ----------------------------------------------------
     sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: OWNER, text: "!a summarise the decision", ts: "500.2", thread_ts: "500.1" });
