@@ -34,12 +34,12 @@
     // Per person, per thread: don't offer the assistant again within this many minutes.
     // Env: LOCUM_COOLDOWN_MINUTES
     "cooldownMinutes": 30,
-    // Across everyone: offer the assistant at most this many times per window. 0 = no limit.
-    // Env: LOCUM_GLOBAL_LIMIT
-    "globalLimit": 5,
-    // The window for globalLimit, in minutes.
-    // Env: LOCUM_GLOBAL_WINDOW_MINUTES
-    "globalWindowMinutes": 30
+    // Per person, across all threads: offer the assistant at most this many times per window. 0 = no limit.
+    // Env: LOCUM_PER_USER_LIMIT
+    "perUserLimit": 5,
+    // The window for perUserLimit, in minutes.
+    // Env: LOCUM_PER_USER_WINDOW_MINUTES
+    "perUserWindowMinutes": 30
   },
   // Where approval requests go. At least one of Slack DM or Telegram must be on.
   "approvals": {

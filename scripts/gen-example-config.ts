@@ -16,8 +16,8 @@ const COMMENTS: Record<string, string> = {
   "pings.userGroups": 'User-group IDs (e.g. "S0123ABCD") whose mentions count as pinging you. Empty = ignore group mentions.',
   "pings.includeEdits": "Also react when a message is edited to add a mention.",
   "pings.cooldownMinutes": "Per person, per thread: don't offer the assistant again within this many minutes.",
-  "pings.globalLimit": "Across everyone: offer the assistant at most this many times per window. 0 = no limit.",
-  "pings.globalWindowMinutes": "The window for globalLimit, in minutes.",
+  "pings.perUserLimit": "Per person, across all threads: offer the assistant at most this many times per window. 0 = no limit.",
+  "pings.perUserWindowMinutes": "The window for perUserLimit, in minutes.",
   channels:
     "Which channels Locum works in, for pings and the prefix. Entries are channel IDs or names (with or without #). DMs aren't filtered here.",
   "channels.allow": "Only these channels. Empty = all channels.",

@@ -71,7 +71,8 @@ export class State {
         slack_channel TEXT, slack_ts TEXT, telegram_message_id INTEGER);
       CREATE TABLE IF NOT EXISTS launches (
         client_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, link TEXT NOT NULL, created_at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS offers (at INTEGER NOT NULL);
+      DROP TABLE IF EXISTS offers;
+      CREATE TABLE IF NOT EXISTS user_offers (user TEXT NOT NULL, at INTEGER NOT NULL);
     `);
   }
 
@@ -98,13 +99,13 @@ export class State {
     return true;
   }
 
-  /** Returns true (and records an offer) if fewer than `limit` offers were made in the last `windowMs`. limit 0 = unlimited. */
-  takeOfferSlot(limit: number, windowMs: number, now = Date.now()): boolean {
+  /** Returns true (and records an offer) if `user` was offered fewer than `limit` times in the last `windowMs`. limit 0 = unlimited. */
+  takeOfferSlot(user: string, limit: number, windowMs: number, now = Date.now()): boolean {
     if (limit > 0) {
-      const { n } = this.db.prepare("SELECT COUNT(*) AS n FROM offers WHERE at > ?").get(now - windowMs) as { n: number };
+      const { n } = this.db.prepare("SELECT COUNT(*) AS n FROM user_offers WHERE user = ? AND at > ?").get(user, now - windowMs) as { n: number };
       if (n >= limit) return false;
     }
-    this.db.prepare("INSERT INTO offers (at) VALUES (?)").run(now);
+    this.db.prepare("INSERT INTO user_offers (user, at) VALUES (?, ?)").run(user, now);
     return true;
   }
 
@@ -169,6 +170,6 @@ export class State {
     this.db.prepare("DELETE FROM seen WHERE at < ?").run(cutoff);
     this.db.prepare("DELETE FROM cooldowns WHERE until < ?").run(now);
     this.db.prepare("DELETE FROM pings WHERE created_at < ?").run(cutoff);
-    this.db.prepare("DELETE FROM offers WHERE at < ?").run(cutoff);
+    this.db.prepare("DELETE FROM user_offers WHERE at < ?").run(cutoff);
   }
 }

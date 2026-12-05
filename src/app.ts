@@ -384,8 +384,8 @@ export async function startLocum(
       log.info("ping in cooldown", { channel: msg.channel, ts: msg.ts });
       return;
     }
-    if (!state.takeOfferSlot(config.pings.globalLimit, config.pings.globalWindowMinutes * 60_000)) {
-      log.info("global offer limit reached", { channel: msg.channel, ts: msg.ts });
+    if (!state.takeOfferSlot(requesterId, config.pings.perUserLimit, config.pings.perUserWindowMinutes * 60_000)) {
+      log.info("per-user offer limit reached", { channel: msg.channel, ts: msg.ts });
       return;
     }
     const ping: PingInfo = {

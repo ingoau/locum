@@ -26,7 +26,7 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
    - `@here`, `@channel`, `@everyone` and user-group mentions are ignored unless you turn them on.
    - Locum also ignores bots, your own messages, non-message subtypes (joins, topic changes, …) and edits (unless `pings.includeEdits` is on).
    - Each message is handled only once (deduplicated by channel + ts).
-   - There's a per-person, per-thread cooldown (30 min by default), and a global limit across everyone (5 offers per 30 min by default; `pings.globalLimit`, `pings.globalWindowMinutes`).
+   - There's a per-person, per-thread cooldown (30 min by default), and a per-person limit across all threads (5 offers per 30 min by default; `pings.perUserLimit`, `pings.perUserWindowMinutes`).
    - The channel allowlist/blocklist applies.
 3. **The pinger gets an ephemeral message** in the thread where they pinged you, with **sure** and **nah** buttons. It's posted with your user token, so it works in any channel you're in, even ones the bot hasn't joined.
 4. **If they click "sure"**, their ephemeral changes to "ok, sent it on". You then get an **approval request** showing who asked, where, a link, and a preview of their message, with **Approve** and **Ignore** buttons.

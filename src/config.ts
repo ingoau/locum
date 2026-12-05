@@ -19,9 +19,9 @@ export interface Config {
     userGroups: string[];
     includeEdits: boolean;
     cooldownMinutes: number;
-    /** At most this many offers across everyone per window. 0 = no limit. */
-    globalLimit: number;
-    globalWindowMinutes: number;
+    /** At most this many offers to any one person per window, across all threads. 0 = no limit. */
+    perUserLimit: number;
+    perUserWindowMinutes: number;
   };
   approvals: {
     slack: boolean;
@@ -80,8 +80,8 @@ export const DEFAULT_CONFIG: Config = {
     userGroups: [],
     includeEdits: false,
     cooldownMinutes: 30,
-    globalLimit: 5,
-    globalWindowMinutes: 30,
+    perUserLimit: 5,
+    perUserWindowMinutes: 30,
   },
   approvals: { slack: true, expiryHours: 24 },
   channels: { allow: [], block: [] },
@@ -116,8 +116,8 @@ export const ENV_MAP: [string, string, Kind][] = [
   ["LOCUM_PING_USER_GROUPS", "pings.userGroups", "list"],
   ["LOCUM_INCLUDE_EDITS", "pings.includeEdits", "bool"],
   ["LOCUM_COOLDOWN_MINUTES", "pings.cooldownMinutes", "number"],
-  ["LOCUM_GLOBAL_LIMIT", "pings.globalLimit", "number"],
-  ["LOCUM_GLOBAL_WINDOW_MINUTES", "pings.globalWindowMinutes", "number"],
+  ["LOCUM_PER_USER_LIMIT", "pings.perUserLimit", "number"],
+  ["LOCUM_PER_USER_WINDOW_MINUTES", "pings.perUserWindowMinutes", "number"],
   ["SLACK_APPROVALS", "approvals.slack", "bool"],
   ["LOCUM_APPROVAL_EXPIRY_HOURS", "approvals.expiryHours", "number"],
   ["LOCUM_PREFIX", "prefix.trigger", "string"],
@@ -301,8 +301,8 @@ export function loadConfig(opts: LoadOptions = {}): Config {
   }
   if (!config.prefix.trigger.trim()) errors.push("prefix.trigger must not be empty");
   if (config.pings.cooldownMinutes < 0) errors.push("pings.cooldownMinutes must be >= 0");
-  if (config.pings.globalLimit < 0) errors.push("pings.globalLimit must be >= 0");
-  if (config.pings.globalWindowMinutes <= 0) errors.push("pings.globalWindowMinutes must be > 0");
+  if (config.pings.perUserLimit < 0) errors.push("pings.perUserLimit must be >= 0");
+  if (config.pings.perUserWindowMinutes <= 0) errors.push("pings.perUserWindowMinutes must be > 0");
   if (config.approvals.expiryHours <= 0) errors.push("approvals.expiryHours must be > 0");
   if (Boolean(config.telegram.botToken) !== Boolean(config.telegram.chatId)) {
     errors.push("Telegram needs both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID");
