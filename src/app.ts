@@ -525,6 +525,16 @@ export async function startLocum(
     });
   }
 
+  // Your status or DND changed: re-check straight away instead of waiting for the minute tick.
+  const onOwnerStatusEvent = async (userId: string | undefined) => {
+    if (userId !== ownerId) return;
+    statusCache = undefined;
+    await checkAwayChange().catch((e: unknown) => log.warn("away check failed", { error: String(e) }));
+    await publishHome().catch((e: unknown) => log.warn("couldn't refresh App Home", { error: String(e) }));
+  };
+  app.event("user_status_changed", async ({ event }) => onOwnerStatusEvent((event as { user?: { id?: string } }).user?.id));
+  app.event("dnd_updated", async ({ event }) => onOwnerStatusEvent((event as { user?: string }).user));
+
   app.event("app_home_opened", async ({ event }) => {
     if (event.tab !== "home") return;
     await publishHome(event.user).catch((e: unknown) => log.warn("couldn't publish App Home", { error: String(e) }));

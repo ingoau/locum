@@ -55,6 +55,7 @@ const settle = () => new Promise((r) => setTimeout(r, 300));
 
 test("ping → ephemeral → handover → approval (Slack + Telegram) → task; prefix; override", async () => {
   const slack: Call[] = [];
+  let ownerStatus = { status_emoji: ":palm_tree:", status_text: "Back Monday" };
   const responds: Record<string, unknown>[] = [];
   const telegram: Call[] = [];
   const telegramQueue: Record<string, unknown>[] = [];
@@ -106,7 +107,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
         return reply({ ok: true, user });
       }
       case "users.profile.get":
-        return reply({ ok: true, profile: { status_emoji: ":palm_tree:", status_text: "Back Monday" } });
+        return reply({ ok: true, profile: ownerStatus });
       case "conversations.open":
         return reply({ ok: true, channel: { id: BOT_DM } });
       case "conversations.info":
@@ -358,6 +359,17 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
       return m?.args.text === "Ignored." && keyLabels(m)[0] === "Away" ? m : undefined;
     });
     assert.ok(last);
+
+    // Clearing your Slack status is announced on Telegram straight away (no minute tick).
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "Automatic" } });
+    await until("auto again", () => JSON.parse(state.get("override") ?? "{}").mode === "auto");
+    await settle();
+    ownerStatus = { status_emoji: "", status_text: "" };
+    const tgMark2 = telegram.length;
+    sendEvent({ type: "user_status_changed", user: { id: OWNER, profile: ownerStatus } });
+    await until("instant status notice", () =>
+      telegram.slice(tgMark2).find((c) => String(c.args.text).startsWith("🤖 Automatic: your Slack status says you're around")),
+    );
 
     // Nothing user-visible in Slack says "Locum".
     const visible = slack

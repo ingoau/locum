@@ -122,7 +122,7 @@ There are no slash commands, because those would be visible to everyone.
 1. Create a bot with [@BotFather](https://t.me/BotFather) → `TELEGRAM_BOT_TOKEN`.
 2. Send the bot a message, then open `https://api.telegram.org/bot<token>/getUpdates` and copy `message.chat.id` → `TELEGRAM_CHAT_ID`.
 3. Once Locum is running, send `/status` to get the keyboard.
-4. Locum checks your status every minute and messages you whenever you switch between away and available, whether from your Slack status or an override made in Slack. Turn this off with `telegram.notifyAwayChanges` (env `LOCUM_NOTIFY_AWAY_CHANGES=false`).
+4. Locum messages you whenever you switch between away and available, whether from your Slack status, DND or an override made in Slack. Status and DND changes arrive instantly through the `user_status_changed` and `dnd_updated` events; a once-a-minute check catches the rest (DND schedules starting or ending, dated overrides running out). Turn this off with `telegram.notifyAwayChanges` (env `LOCUM_NOTIFY_AWAY_CHANGES=false`).
 
 ### 3. Configure and run
 
