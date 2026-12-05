@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { startLocum } from "./app.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { Launcher } from "./launcher.ts";
@@ -6,6 +7,10 @@ import { log } from "./log.ts";
 import { State } from "./state.ts";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
+
+// Node races IPv6/IPv4 with a 250 ms budget per address. On hosts with slow IPv4 routes and no
+// IPv6 (e.g. to api.telegram.org) every attempt then fails, so give each address longer.
+setDefaultAutoSelectFamilyAttemptTimeout(2000);
 
 function required(name: string): string {
   const v = process.env[name];
