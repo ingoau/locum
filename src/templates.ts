@@ -47,7 +47,7 @@ export type TemplateVars<N extends TemplateName> = Record<(typeof TEMPLATE_VARS)
 export const TEMPLATE_NAMES = Object.keys(TEMPLATE_VARS) as TemplateName[];
 
 export const DEFAULT_TEMPLATES: Templates = {
-  ephemeral_away: "hi, i'm away right now, should this be sent to my agent to take a look?",
+  ephemeral_away: "hi, i'm away right now, should this be sent to my agent to action?",
   ephemeral_button_handover: "sure",
   ephemeral_button_dismiss: "nah",
   ephemeral_after_handover: "ok, sent it on",

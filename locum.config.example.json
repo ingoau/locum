@@ -104,7 +104,7 @@
   // Every piece of user-facing text and every task prompt. {{var}} placeholders; using a variable a template doesn't allow is a startup error. Override with LOCUM_TEMPLATE_<NAME> (use \n for newlines in env).
   "templates": {
     // Variables: owner_name, owner_first_name, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_AWAY
-    "ephemeral_away": "hi, i'm away right now, should this be sent to my agent to take a look?",
+    "ephemeral_away": "hi, i'm away right now, should this be sent to my agent to action?",
     // Variables: owner_name, owner_first_name, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_BUTTON_HANDOVER
     "ephemeral_button_handover": "sure",
     // Variables: owner_name, owner_first_name, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_BUTTON_DISMISS
