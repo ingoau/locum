@@ -66,7 +66,7 @@
     "trigger": "!a",
     // Delete your prefixed message after reading it.
     // Env: LOCUM_DELETE_PREFIX
-    "deleteMessage": true,
+    "deleteMessage": false,
     // Also allow the prefix in DMs and group DMs.
     // Env: LOCUM_PREFIX_IN_DMS
     "inDms": true

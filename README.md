@@ -20,7 +20,7 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
 
    A **manual override** beats both, so you can switch away mode on or off whatever your status says. It has three modes: **Away** (always offer the assistant), **Available** (never offer it) and **Automatic** (follow your status). You can set it in any of these places, and they all stay in sync:
    - **Slack App Home:** open the app's **Home** tab to see your current state and three buttons. Only you see them; anyone else gets a generic note.
-   - **Telegram:** the reply keyboard (the buttons that replace your phone keyboard) shows **Away / Available / Automatic**. `/status` shows your current state.
+   - **Telegram:** status messages have **Away / Available / Automatic** buttons under them (the current mode is ticked). `/status` sends a fresh one.
    - **Text commands:** DM the bot `away`, `away until <date>`, `back` or `auto`, or send Telegram `/away`, `/back`, `/auto`. `away until 2026-12-24` sets `{{return_date}}`, and if the date can be parsed, the override switches itself back to Automatic after that day.
 2. **Ping detection.** A ping is a direct `@you` mention from someone else, anywhere: channels, DMs and group DMs. A DM without a mention doesn't count unless `pings.dmCountsAsPing` is on (off by default).
    - `@here`, `@channel`, `@everyone` and user-group mentions are ignored unless you turn them on.
@@ -31,7 +31,7 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
 3. **The pinger gets an ephemeral message** in the thread where they pinged you, with **sure** and **nah** buttons. It's posted with your user token, so it works in any channel you're in, even ones the bot hasn't joined.
 4. **If they click "sure"**, their ephemeral changes to "ok, sent it on". You then get an **approval request** showing who asked, where, a link, and a preview of their message, with **Approve** and **Ignore** buttons.
    - It arrives as a **Slack DM from the bot** (on by default; `SLACK_APPROVALS=false` turns it off) and/or on **Telegram** (when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set; only messages from that chat are accepted).
-   - On Telegram, the reply keyboard switches to **Approve / Ignore** for the request. Once it's answered (from Telegram or Slack), you get the outcome, including the task link, as a reply to the request, and the keyboard goes back to **Away / Available / Automatic**. If several requests are waiting, the keyboard answers the newest; when that's done, the next one is sent again so it's clear what the buttons refer to.
+   - On Telegram, the request has **Approve / Ignore** buttons under it. Once it's answered (from Telegram or Slack), the message is edited to show the outcome, including the task link, and the buttons go away. Each request has its own buttons, so you can answer them in any order.
    - Answering in one place updates the request everywhere (Approved, Ignored or Expired), so it can't be approved twice.
    - Unanswered requests expire after 24 hours by default.
    - Locum refuses to start if no approval channel is enabled.
@@ -41,7 +41,7 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
 
 Start one of your own messages with `!a` and Locum hands that conversation to the assistant straight away:
 
-- Locum deletes your message (unless `prefix.deleteMessage` is false).
+- Your message stays as it is. Set `prefix.deleteMessage` to true to have Locum delete it.
 - It starts a task. Everything after the prefix becomes `{{instructions}}`.
 - It shows you an ephemeral note with the task link.
 
@@ -121,7 +121,7 @@ There are no slash commands, because those would be visible to everyone.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) → `TELEGRAM_BOT_TOKEN`.
 2. Send the bot a message, then open `https://api.telegram.org/bot<token>/getUpdates` and copy `message.chat.id` → `TELEGRAM_CHAT_ID`.
-3. Once Locum is running, send `/status` to get the keyboard.
+3. Once Locum is running, send `/status` to get the mode buttons.
 4. Locum messages you whenever you switch between away and available, whether from your Slack status, DND or an override made in Slack. Status and DND changes arrive instantly through the `user_status_changed` and `dnd_updated` events; a once-a-minute check catches the rest (DND schedules starting or ending, dated overrides running out). Turn this off with `telegram.notifyAwayChanges` (env `LOCUM_NOTIFY_AWAY_CHANGES=false`).
 
 ### 3. Configure and run
@@ -213,7 +213,6 @@ Layout:
 
 - **Ephemeral messages** are only visible to the pinger and aren't stored by Slack. If they reload Slack or switch devices before clicking, the offer is gone. Ephemerals posted with the user token deliver their button clicks to the app over Socket Mode (another app uses the same pattern), but this wasn't tested against live Slack while building Locum.
 - **DND:** `dnd.info` reports snoozes and your DND schedule. Locum treats either as away only when `away.dndCountsAsAway` is on.
-- **Telegram's keyboard answers one request at a time** (the newest). Use the Slack DM to answer an older request directly.
 - **The App Home view refreshes** when you open it or change the mode. It can be up to a minute behind a status change.
 - **Away status is cached for a minute**, so a status change takes up to 60 s to take effect.
 - **Edits** are ignored by default. With `pings.includeEdits`, an edit that adds a mention to a message Locum hasn't handled yet counts as a ping.

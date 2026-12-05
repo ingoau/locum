@@ -59,6 +59,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
   const responds: Record<string, unknown>[] = [];
   const telegram: Call[] = [];
   const telegramQueue: Record<string, unknown>[] = [];
+  let nextMessageId = 77;
   let updateId = 1;
   let tsCounter = 1000;
 
@@ -83,7 +84,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
         return reply({ ok: true, result: telegramQueue.splice(0).map((u) => ({ update_id: updateId++, ...u })) });
       }
       telegram.push({ method, token: "", args });
-      return reply({ ok: true, result: method === "sendMessage" ? { message_id: 77 } : true });
+      return reply({ ok: true, result: method === "sendMessage" ? { message_id: nextMessageId++ } : true });
     }
     const method = url.replace(/^\/api\//, "").split("?")[0] as string;
     const args = parseArgs(body, req.headers["content-type"]);
@@ -202,10 +203,20 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     assert.equal(approvalMsg.token, "xoxb-1");
     assert.match(String(approvalMsg.args.text), /Sam mentioned you in #general/);
     assert.match(String(approvalMsg.args.text), /review this/);
-    const tgSend = await until("Telegram approval", () => telegram.find((c) => c.method === "sendMessage"));
+    // The reply keyboard from older versions is cleared once at startup.
+    const clear = telegram.find((c) => c.method === "sendMessage");
+    assert.deepEqual(clear?.args.reply_markup, { remove_keyboard: true });
+    assert.ok(telegram.find((c) => c.method === "deleteMessage"));
+    const btns = (msg?: Call) => ((msg?.args.reply_markup as { inline_keyboard?: { text: string; callback_data: string }[][] } | undefined)?.inline_keyboard?.[0] ?? []);
+    const keyLabels = (msg?: Call) => btns(msg).map((b) => b.text);
+    const tgSend = await until("Telegram approval", () => telegram.find((c) => c.method === "sendMessage" && keyLabels(c)[0] === "Approve"));
     assert.match(String(tgSend.args.text), /@olive can you review this\?/, "Telegram gets readable text, not Slack markup");
-    const keyLabels = (msg?: Call) => ((msg?.args.reply_markup as { keyboard?: { text: string }[][] } | undefined)?.keyboard?.[0] ?? []).map((b) => b.text);
-    assert.deepEqual(keyLabels(tgSend), ["Approve", "Ignore"], "reply keyboard switches to Approve / Ignore");
+    assert.deepEqual(keyLabels(tgSend), ["Approve", "Ignore"], "inline Approve / Ignore buttons on the request");
+    const idOf = (c: Call) => 77 + telegram.filter((m) => m.method === "sendMessage").indexOf(c);
+    const tgSendId = idOf(tgSend);
+    let cbId = 0;
+    const press = (data: string, messageId: number, chat = 42) =>
+      telegramQueue.push({ callback_query: { id: `cb${cbId++}`, data, message: { message_id: messageId, chat: { id: chat } } } });
 
     // A second handover click does nothing.
     click(SAM, "locum_handover", pingId);
@@ -213,12 +224,12 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     assert.equal(calls("chat.postMessage").filter((c) => c.args.channel === BOT_DM).length, 1);
 
     // A button press from another chat is ignored.
-    telegramQueue.push({ message: { chat: { id: 999 }, text: "Approve" } });
+    press(btns(tgSend)[0]?.callback_data as string, tgSendId, 999);
     await settle();
     assert.equal(launches.length, 0);
 
-    // --- Approve from the Telegram keyboard → task; Slack updated; keyboard back to modes -------
-    telegramQueue.push({ message: { chat: { id: 42 }, text: "Approve" } });
+    // --- Approve from the Telegram button → task; Slack and Telegram messages updated ------------
+    press(btns(tgSend)[0]?.callback_data as string, tgSendId);
     await until("launch", () => launches[0]);
     assert.equal(launches[0]?.clientRequestId, "C1:100.2");
     assert.match(launches[0]?.message ?? "", /https:\/\/team\.slack\.com\/archives\/C1\/p1002/);
@@ -226,11 +237,12 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     assert.equal(launches[0]?.title, "Reply to Sam in #general");
     await until("Slack approval shows task link", () => calls("chat.update").find((c) => String(c.args.text).includes("https://t3.example/t1")));
     const outcome = await until("Telegram outcome", () =>
-      telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("https://t3.example/t1")),
+      telegram.find((c) => c.method === "editMessageText" && String(c.args.text).includes("https://t3.example/t1")),
     );
-    assert.deepEqual(outcome.args.reply_parameters, { message_id: 77, allow_sending_without_reply: true }, "outcome quotes the request");
-    assert.deepEqual(keyLabels(outcome), ["Away", "Available", "Automatic"], "keyboard goes back to the mode buttons");
-    assert.equal(telegram.filter((c) => c.method === "sendMessage" && String(c.args.text).includes("Starting the assistant")).length, 0);
+    assert.equal(outcome.args.message_id, tgSendId, "the request message itself is edited");
+    assert.match(String(outcome.args.text), /review this/);
+    assert.deepEqual(keyLabels(outcome), [], "buttons are removed once answered");
+    assert.ok(telegram.find((c) => c.method === "answerCallbackQuery"));
 
     // Approving again from Slack (by the owner) can't launch twice.
     const slackApproveValue = ((approvalMsg.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[0]?.value as string;
@@ -253,9 +265,9 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     await until("ignored", () => state.getApproval(approval2Id)?.status === "ignored");
     await until("Slack shows ignored", () => calls("chat.update").find((c) => String(c.args.text).endsWith("Ignored.")));
     const tgIgnored = await until("Telegram hears about the Slack decision", () =>
-      telegram.find((c) => c.method === "sendMessage" && c.args.text === "Ignored."),
+      telegram.find((c) => c.method === "editMessageText" && String(c.args.text).endsWith("Ignored.")),
     );
-    assert.deepEqual(keyLabels(tgIgnored), ["Away", "Available", "Automatic"]);
+    assert.deepEqual(keyLabels(tgIgnored), []);
 
     // --- Dismiss path ----------------------------------------------------------------------
     sendEvent({ type: "message", channel: "D55", channel_type: "im", user: SAM, text: "quick DM question", ts: "400.1" });
@@ -270,9 +282,6 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     assert.equal(launches[1]?.clientRequestId, "C1:500.2");
     assert.match(launches[1]?.message ?? "", /summarise the decision/);
     assert.match(launches[1]?.message ?? "", /archives\/C1\/p5001/);
-    const del = await until("prefix delete", () => calls("chat.delete")[0]);
-    assert.equal(del.token, "xoxp-1");
-    assert.equal(del.args.ts, "500.2");
     const ownerEph = await until("owner ephemeral", () => calls("chat.postEphemeral").find((c) => c.args.user === OWNER));
     assert.match(String(ownerEph.args.text), /https:\/\/t3\.example\/t2/);
     assert.equal(ownerEph.args.thread_ts, "500.1");
@@ -289,7 +298,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     const notice = await until("away-change notice", () =>
       telegram.find((c) => c.method === "sendMessage" && String(c.args.text).startsWith("✅ Available (set manually)")),
     );
-    assert.deepEqual(keyLabels(notice), ["Away", "Available", "Automatic"]);
+    assert.deepEqual(keyLabels(notice), ["Away", "✓ Available", "Automatic"]);
     const before = calls("chat.postEphemeral").length;
     sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> are you there?`, ts: "800.1" });
     await settle();
@@ -325,51 +334,51 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
       return /Automatic: your Slack status says you're away/.test(v.blocks[0]?.text?.text ?? "");
     });
 
-    // --- Telegram /status and the mode keyboard ----------------------------------------------
+    // --- Telegram /status and the inline mode buttons ------------------------------------------
     telegramQueue.push({ message: { chat: { id: 42 }, text: "/status" } });
     const panel = await until("status panel", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).startsWith("🤖 Automatic")));
-    assert.deepEqual(keyLabels(panel), ["Away", "Available", "Automatic"]);
-    const tgMark = telegram.length;
-    telegramQueue.push({ message: { chat: { id: 42 }, text: "Available" } });
-    await until("mode button reply", () => telegram.slice(tgMark).find((c) => c.method === "sendMessage" && String(c.args.text).includes("✅ Available (set manually)")));
+    assert.deepEqual(keyLabels(panel), ["Away", "Available", "✓ Automatic"]);
+    press("m:back", idOf(panel));
+    const edited = await until("panel edited in place", () =>
+      telegram.find((c) => c.method === "editMessageText" && c.args.message_id === idOf(panel) && String(c.args.text).includes("✅ Available (set manually)")),
+    );
+    assert.deepEqual(keyLabels(edited), ["Away", "✓ Available", "Automatic"]);
     assert.equal(JSON.parse(state.get("override") ?? "{}").mode, "back");
     await until("home follows Telegram", () => /Available \(set manually\)/.test((homes().at(-1)?.args.view as typeof view).blocks[0]?.text?.text ?? ""));
 
-    // --- Two requests waiting: the keyboard answers the newest, then moves on to the next ------
-    telegramQueue.push({ message: { chat: { id: 42 }, text: "Away" } });
+    // --- Two requests waiting: each has its own buttons, answer them in any order ---------------
+    press("m:away", idOf(panel));
     await until("away again", () => JSON.parse(state.get("override") ?? "{}").mode === "away");
-    const tgBefore = telegram.length;
+    const requests: Call[] = [];
     for (const ts of ["1000.1", "1100.1"]) {
       const n = calls("chat.postEphemeral").length;
       sendEvent({ type: "message", channel: "C2", channel_type: "channel", user: SAM, text: `<@${OWNER}> q ${ts}`, ts });
       const e = await until(`offer ${ts}`, () => calls("chat.postEphemeral")[n]);
       click(SAM, "locum_handover", ((e.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[0]?.value as string);
-      await until(`telegram request ${ts}`, () => telegram.slice(tgBefore).find((c) => String(c.args.text).includes(`q ${ts}`)));
+      requests.push(await until(`telegram request ${ts}`, () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes(`q ${ts}`))));
     }
-    telegramQueue.push({ message: { chat: { id: 42 }, text: "Ignore" } });
-    const resent = await until("older request re-sent", () =>
-      telegram.slice(tgBefore).filter((c) => String(c.args.text).includes("q 1000.1"))[1],
-    );
-    assert.deepEqual(keyLabels(resent), ["Approve", "Ignore"]);
-    const newest = state.db.prepare("SELECT status FROM approvals WHERE data LIKE '%1100.1%'").get() as { status: string };
-    assert.equal(newest.status, "ignored", "the keyboard answered the newest request");
-    telegramQueue.push({ message: { chat: { id: 42 }, text: "Ignore" } });
-    const last = await until("both answered", () => {
-      const m = telegram.filter((c) => c.method === "sendMessage").at(-1);
-      return m?.args.text === "Ignored." && keyLabels(m)[0] === "Away" ? m : undefined;
-    });
-    assert.ok(last);
+    const [older, newer] = requests as [Call, Call];
+    press(btns(older)[1]?.callback_data as string, idOf(older));
+    await until("older ignored", () => telegram.find((c) => c.method === "editMessageText" && c.args.message_id === idOf(older)));
+    const statusOf = (ts: string) => (state.db.prepare("SELECT status FROM approvals WHERE data LIKE ?").get(`%${ts}%`) as { status: string }).status;
+    assert.equal(statusOf("1000.1"), "ignored");
+    assert.equal(statusOf("1100.1"), "pending", "the other request is untouched");
+    press(btns(newer)[1]?.callback_data as string, idOf(newer));
+    await until("newer ignored", () => statusOf("1100.1") === "ignored");
 
     // Clearing your Slack status is announced on Telegram straight away (no minute tick).
-    telegramQueue.push({ message: { chat: { id: 42 }, text: "Automatic" } });
+    press("m:auto", idOf(panel));
     await until("auto again", () => JSON.parse(state.get("override") ?? "{}").mode === "auto");
     await settle();
     ownerStatus = { status_emoji: "", status_text: "" };
     const tgMark2 = telegram.length;
     sendEvent({ type: "user_status_changed", user: { id: OWNER, profile: ownerStatus } });
     await until("instant status notice", () =>
-      telegram.slice(tgMark2).find((c) => String(c.args.text).startsWith("🤖 Automatic: your Slack status says you're around")),
+      telegram.slice(tgMark2).find((c) => c.method === "sendMessage" && String(c.args.text).startsWith("🤖 Automatic: your Slack status says you're around")),
     );
+
+    // The prefix never deletes messages by default.
+    assert.equal(calls("chat.delete").length, 0);
 
     // Nothing user-visible in Slack says "Locum".
     const visible = slack

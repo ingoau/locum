@@ -85,7 +85,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   approvals: { slack: true, expiryHours: 24 },
   channels: { allow: [], block: [] },
-  prefix: { trigger: "!a", deleteMessage: true, inDms: true },
+  prefix: { trigger: "!a", deleteMessage: false, inDms: true },
   launcher: {
     url: "",
     project: "scratch",

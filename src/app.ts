@@ -28,7 +28,7 @@ import { Approvals, type Decision } from "./approvals.ts";
 import type { LaunchRequest, LaunchResult } from "./launcher.ts";
 import { log } from "./log.ts";
 import type { Approval, PingInfo, State } from "./state.ts";
-import { Telegram } from "./telegram.ts";
+import { type Button, Telegram } from "./telegram.ts";
 import { makeRenderer, type TemplateVars } from "./templates.ts";
 
 const { App, LogLevel } = bolt;
@@ -293,8 +293,12 @@ export async function startLocum(
     }
     if (telegram) {
       try {
-        // The reply keyboard switches to Approve / Ignore for this (the newest) request.
-        const messageId = await telegram.send(render("approval_request", vars), { keyboard: [buttons.approve, buttons.ignore] });
+        const messageId = await telegram.send(render("approval_request", vars), {
+          buttons: [
+            { text: buttons.approve, data: `a:${a.id}` },
+            { text: buttons.ignore, data: `i:${a.id}` },
+          ],
+        });
         state.setApprovalMessages(a.id, { telegramMessageId: messageId });
       } catch (e) {
         log.error("couldn't send Telegram approval", { error: String(e) });
@@ -302,32 +306,22 @@ export async function startLocum(
     }
   }
 
-  /** The approval the Telegram keyboard currently answers: the newest pending one sent there. */
-  function telegramCurrentApproval(): Approval | undefined {
-    return telegram ? state.latestPendingTelegramApproval() : undefined;
+  /** The mode buttons, with the current mode ticked. */
+  function modeButtons(): Button[] {
+    const current = readOverride().mode;
+    return MODES.map(([mode, label]) => ({ text: `${mode === current ? "✓ " : ""}${render(label, common())}`, data: `m:${mode}` }));
   }
 
-  /** Approve / Ignore while a request is waiting on Telegram, otherwise the mode buttons. */
-  function telegramKeyboard(): string[] {
-    const current = telegramCurrentApproval();
-    if (current) {
-      const vars = pingVars(current.ping);
-      return [render("approval_button_approve", vars), render("approval_button_ignore", vars)];
-    }
-    return MODES.map(([, label]) => render(label, common()));
-  }
-
-  async function telegramSend(text: string, replyTo?: number): Promise<number | undefined> {
-    return telegram?.send(text, { keyboard: telegramKeyboard(), replyTo });
+  /** Sends a status message with the mode buttons under it. */
+  async function telegramSend(text: string): Promise<number | undefined> {
+    return telegram?.send(text, { buttons: modeButtons() });
   }
 
   /**
-   * Shows an outcome on every copy of the approval request. Slack gets the status appended and its
-   * buttons removed. Telegram gets the final outcome as a reply to the request, and its keyboard
-   * goes back to the mode buttons (or on to the next waiting request, which is re-sent so it's
-   * clear what Approve / Ignore now refer to).
+   * Shows an outcome on every copy of the approval request: the status is appended and the
+   * buttons are removed, in Slack and Telegram alike.
    */
-  async function updateApproval(id: string, status: string, slackStatus: string, final: boolean): Promise<void> {
+  async function updateApproval(id: string, status: string, slackStatus: string): Promise<void> {
     const a = state.getApproval(id);
     if (!a) return;
     const vars = pingVars(a.ping);
@@ -337,17 +331,10 @@ export async function startLocum(
         .update({ channel: a.slackChannel, ts: a.slackTs, text, blocks: approvalBlocks(text) as never })
         .catch((e: unknown) => log.error("couldn't update Slack approval", { error: String(e) }));
     }
-    if (telegram && a.telegramMessageId && final) {
-      try {
-        await telegramSend(status, a.telegramMessageId);
-        const next = telegramCurrentApproval();
-        if (next) {
-          const messageId = await telegramSend(render("approval_request", pingVars(next.ping)));
-          state.setApprovalMessages(next.id, { telegramMessageId: messageId });
-        }
-      } catch (e) {
-        log.error("couldn't update Telegram approval", { error: String(e) });
-      }
+    if (telegram && a.telegramMessageId) {
+      await telegram
+        .edit(a.telegramMessageId, `${render("approval_request", vars)}\n\n${status}`)
+        .catch((e: unknown) => log.error("couldn't update Telegram approval", { error: String(e) }));
     }
   }
 
@@ -355,8 +342,7 @@ export async function startLocum(
     const a = state.getApproval(id);
     if (!a) return;
     const vars = pingVars(a.ping);
-    // "Approved, starting…" is only an interim note; Telegram waits for the task link.
-    await updateApproval(id, render(name, vars), render(name, vars, { slack: true }), name !== "approval_approved");
+    await updateApproval(id, render(name, vars), render(name, vars, { slack: true }));
   }
 
   /** The owner's answer, from Slack or Telegram. */
@@ -381,7 +367,7 @@ export async function startLocum(
         clientRequestId: `${p.channel}:${p.ts}`,
       });
       const started = { ...pingVars(p), task_link: task.link };
-      await updateApproval(id, render("approval_task_started", started), render("approval_task_started", started, { slack: true }), true);
+      await updateApproval(id, render("approval_task_started", started), render("approval_task_started", started, { slack: true }));
     } catch (e) {
       log.error("task launch failed", { id, error: String(e) });
       await updateApprovalWith(id, "approval_task_failed");
@@ -553,26 +539,36 @@ export async function startLocum(
 
   // --- Telegram ------------------------------------------------------------------------------
   const telegramLoop = telegram?.run({
+    onButton: async (data, messageId) => {
+      const [kind, arg = ""] = data.split(":", 2) as [string, string?];
+      if (kind === "a" || kind === "i") return decide(arg, kind === "a" ? "approved" : "ignored");
+      const mode = MODES.find(([m]) => m === arg)?.[0];
+      if (kind !== "m" || !mode) return;
+      const ack = applyOverride({ mode });
+      await telegram?.edit(messageId, `${ack}\n\n${await statusLine()}`, modeButtons());
+      await checkAwayChange({ silent: true });
+    },
     onText: async (text) => {
-      const t = text.trim();
-      const current = telegramCurrentApproval();
-      if (current) {
-        const vars = pingVars(current.ping);
-        if (t === render("approval_button_approve", vars)) return decide(current.id, "approved");
-        if (t === render("approval_button_ignore", vars)) return decide(current.id, "ignored");
-      }
-      const mode = MODES.find(([, label]) => t === render(label, common()))?.[0];
-      const cmd = mode ? { mode } : t.startsWith("/") ? parseOverride(t) : null;
+      const cmd = text.trim().startsWith("/") ? parseOverride(text.trim()) : null;
       if (cmd) {
         const ack = applyOverride(cmd);
         await telegramSend(`${ack}\n\n${await statusLine()}`);
         await checkAwayChange({ silent: true });
         return;
       }
-      // /status, /start, or anything else (e.g. a stale button): show the state and refresh the keyboard.
+      // /status, /start or anything else: show the state with the mode buttons.
       await telegramSend(await statusLine());
     },
   });
+
+  // Older versions used a reply keyboard; clear it from the chat once.
+  if (telegram && !state.get("telegram_inline_v1")) {
+    await telegram
+      .send("…", { removeKeyboard: true })
+      .then((id) => telegram.delete(id))
+      .then(() => state.set("telegram_inline_v1", "1"))
+      .catch((e: unknown) => log.warn("couldn't clear the old Telegram keyboard", { error: String(e) }));
+  }
 
   // --- Expiry --------------------------------------------------------------------------------
   const sweep = async () => {

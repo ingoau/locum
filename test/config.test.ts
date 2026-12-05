@@ -13,7 +13,7 @@ test("file overrides defaults, env overrides file", () => {
   const file = JSON.stringify({ prefix: { trigger: "!file" }, pings: { cooldownMinutes: 5 }, templates: { approval_ignored: "file" } });
   const c1 = load(file);
   assert.equal(c1.prefix.trigger, "!file");
-  assert.equal(c1.prefix.deleteMessage, true);
+  assert.equal(c1.prefix.deleteMessage, false);
   assert.equal(c1.pings.cooldownMinutes, 5);
   assert.equal(c1.templates.approval_ignored, "file");
 
