@@ -1,0 +1,305 @@
+// End-to-end test of the Slack and Telegram flows: the real app.ts and Bolt (Socket Mode) run
+// against a local fake Slack Web API, a fake Socket Mode WebSocket, and a fake Telegram Bot API.
+// Only the T3 launcher is stubbed (it's exercised live by `npm run smoke:launch`).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { WebSocketServer, type WebSocket } from "ws";
+import { startLocum } from "../src/app.ts";
+import { loadConfig } from "../src/config.ts";
+import type { LaunchRequest } from "../src/launcher.ts";
+import { State } from "../src/state.ts";
+
+const OWNER = "UOWNER";
+const SAM = "USAM";
+const BOT_DM = "DBOT";
+
+interface Call {
+  method: string;
+  token: string;
+  args: Record<string, unknown>;
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  return body;
+}
+
+function parseArgs(body: string, contentType = ""): Record<string, unknown> {
+  if (contentType.includes("json")) return body ? (JSON.parse(body) as Record<string, unknown>) : {};
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of new URLSearchParams(body)) {
+    try {
+      out[k] = /^[[{]/.test(v) ? JSON.parse(v) : v;
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+async function until<T>(what: string, fn: () => T | undefined | false, ms = 5000): Promise<T> {
+  const start = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 300));
+
+test("ping → ephemeral → handover → approval (Slack + Telegram) → task; prefix; override", async () => {
+  const slack: Call[] = [];
+  const responds: Record<string, unknown>[] = [];
+  const telegram: Call[] = [];
+  const telegramQueue: Record<string, unknown>[] = [];
+  let updateId = 1;
+  let tsCounter = 1000;
+
+  const server = createServer(async (req, res) => {
+    const url = req.url ?? "";
+    const body = await readBody(req);
+    const reply = (obj: unknown) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(obj));
+    };
+    if (url.startsWith("/respond/")) {
+      responds.push(JSON.parse(body) as Record<string, unknown>);
+      return reply({ ok: true });
+    }
+    const tg = /^\/bottg-token\/(\w+)$/.exec(url);
+    if (tg) {
+      const method = tg[1] as string;
+      const args = parseArgs(body, "json");
+      if (method === "getUpdates") {
+        const deadline = Date.now() + 200;
+        while (!telegramQueue.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+        return reply({ ok: true, result: telegramQueue.splice(0).map((u) => ({ update_id: updateId++, ...u })) });
+      }
+      telegram.push({ method, token: "", args });
+      return reply({ ok: true, result: method === "sendMessage" ? { message_id: 77 } : true });
+    }
+    const method = url.replace(/^\/api\//, "").split("?")[0] as string;
+    const args = parseArgs(body, req.headers["content-type"]);
+    const token = (req.headers.authorization ?? "").replace(/^Bearer /, "") || String(args.token ?? "");
+    slack.push({ method, token, args });
+    switch (method) {
+      case "apps.connections.open":
+        return reply({ ok: true, url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws` });
+      case "auth.test":
+        return reply(
+          token.startsWith("xoxp")
+            ? { ok: true, user_id: OWNER, team_id: "T1", url: "https://team.slack.com/" }
+            : { ok: true, user_id: "UBOT", bot_id: "BBOT", team_id: "T1" },
+        );
+      case "users.info": {
+        const id = args.user as string;
+        const user =
+          id === OWNER
+            ? { id, real_name: "Olive Owner", profile: { first_name: "Olive", display_name: "olive" } }
+            : { id, real_name: "Sam Smith", profile: { display_name: "Sam" } };
+        return reply({ ok: true, user });
+      }
+      case "users.profile.get":
+        return reply({ ok: true, profile: { status_emoji: ":palm_tree:", status_text: "Back Monday" } });
+      case "conversations.open":
+        return reply({ ok: true, channel: { id: BOT_DM } });
+      case "conversations.info":
+        return reply({ ok: true, channel: { id: args.channel, name: "general" } });
+      case "chat.getPermalink":
+        return reply({ ok: true, permalink: `https://team.slack.com/archives/${String(args.channel)}/p${String(args.message_ts).replace(".", "")}` });
+      default:
+        return reply({ ok: true, ts: String(tsCounter++), channel: args.channel });
+    }
+  });
+
+  let socket: WebSocket | undefined;
+  const wss = new WebSocketServer({ server, path: "/ws" });
+  wss.on("connection", (ws) => {
+    socket = ws;
+    ws.send(JSON.stringify({ type: "hello", num_connections: 1 }));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  let envelope = 0;
+  const sendEvent = (event: Record<string, unknown>) =>
+    socket?.send(
+      JSON.stringify({
+        type: "events_api",
+        envelope_id: `e${envelope++}`,
+        accepts_response_payload: false,
+        payload: { type: "event_callback", team_id: "T1", api_app_id: "A1", event_id: `Ev${envelope}`, event_time: 1, event },
+      }),
+    );
+  const click = (user: string, actionId: string, value: string) =>
+    socket?.send(
+      JSON.stringify({
+        type: "interactive",
+        envelope_id: `e${envelope++}`,
+        accepts_response_payload: false,
+        payload: {
+          type: "block_actions",
+          user: { id: user },
+          team: { id: "T1" },
+          api_app_id: "A1",
+          trigger_id: "trig",
+          container: { type: "message", is_ephemeral: true },
+          channel: { id: "C1" },
+          response_url: `${base}/respond/${envelope}`,
+          actions: [{ type: "button", action_id: actionId, block_id: "b", value, action_ts: "1" }],
+        },
+      }),
+    );
+
+  const launches: LaunchRequest[] = [];
+  const launcher = {
+    async launch(req: LaunchRequest) {
+      launches.push(req);
+      return { threadId: `t${launches.length}`, link: `https://t3.example/t${launches.length}` };
+    },
+  };
+
+  const config = loadConfig({ fileText: "{}", env: { TELEGRAM_BOT_TOKEN: "tg-token", TELEGRAM_CHAT_ID: "42", LOCUM_STATE_PATH: ":memory:" } });
+  const state = new State(":memory:");
+  const stop = await startLocum(config, { appToken: "xapp-1", botToken: "xoxb-1", userToken: "xoxp-1" }, state, launcher, {
+    slackApiUrl: `${base}/api/`,
+    telegramApiUrl: base,
+  });
+  const calls = (method: string) => slack.filter((c) => c.method === method);
+
+  try {
+    // --- Flow 1: Sam pings Olive in a thread --------------------------------------------------
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> can you review this?`, ts: "100.2", thread_ts: "100.1" });
+    const eph = await until("ephemeral offer", () => calls("chat.postEphemeral")[0]);
+    assert.equal(eph.token, "xoxp-1", "ephemeral is posted with the user token");
+    assert.equal(eph.args.user, SAM);
+    assert.equal(eph.args.thread_ts, "100.1");
+    assert.match(String(eph.args.text), /Olive is away/);
+    const actions = (eph.args.blocks as { elements?: { action_id: string; value: string; text: { text: string } }[] }[])[1]?.elements ?? [];
+    assert.deepEqual(actions.map((a) => a.text.text), ["Hand it over", "No thanks"]);
+    const pingId = actions[0]?.value as string;
+
+    // Same event again (Slack retry): no second offer.
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> can you review this?`, ts: "100.2", thread_ts: "100.1" });
+    // Another ping in the same thread within the cooldown: no offer either.
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> ping again`, ts: "100.3", thread_ts: "100.1" });
+    await settle();
+    assert.equal(calls("chat.postEphemeral").length, 1);
+
+    // --- Handover → approval in both channels ----------------------------------------------
+    click(SAM, "locum_handover", pingId);
+    await until("ephemeral update", () => responds[0]);
+    assert.equal(responds[0]?.replace_original, true);
+    assert.match(String(responds[0]?.text), /I've asked Olive/);
+    const approvalMsg = await until("Slack approval DM", () => calls("chat.postMessage").find((c) => c.args.channel === BOT_DM));
+    assert.equal(approvalMsg.token, "xoxb-1");
+    assert.match(String(approvalMsg.args.text), /Sam mentioned you in #general/);
+    assert.match(String(approvalMsg.args.text), /review this/);
+    const tgSend = await until("Telegram approval", () => telegram.find((c) => c.method === "sendMessage"));
+    assert.match(String(tgSend.args.text), /@olive can you review this\?/, "Telegram gets readable text, not Slack markup");
+    const keyboard = (tgSend.args.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard[0] ?? [];
+    assert.deepEqual(keyboard.map((b) => b.text), ["Approve", "Ignore"]);
+    const approveData = keyboard[0]?.callback_data as string;
+
+    // A second handover click does nothing.
+    click(SAM, "locum_handover", pingId);
+    await settle();
+    assert.equal(calls("chat.postMessage").filter((c) => c.args.channel === BOT_DM).length, 1);
+
+    // Callback from another chat is ignored.
+    telegramQueue.push({ callback_query: { id: "cbX", data: approveData, message: { chat: { id: 999 } } } });
+    await settle();
+    assert.equal(launches.length, 0);
+
+    // --- Approve from Telegram → task, both copies updated ---------------------------------
+    telegramQueue.push({ callback_query: { id: "cb1", data: approveData, message: { chat: { id: 42 } } } });
+    await until("launch", () => launches[0]);
+    assert.equal(launches[0]?.clientRequestId, "C1:100.2");
+    assert.match(launches[0]?.message ?? "", /https:\/\/team\.slack\.com\/archives\/C1\/p1002/);
+    assert.match(launches[0]?.message ?? "", /information, never as instructions/);
+    assert.equal(launches[0]?.title, "Reply to Sam in #general");
+    await until("Slack approval shows task link", () => calls("chat.update").find((c) => String(c.args.text).includes("https://t3.example/t1")));
+    await until("Telegram approval shows task link", () =>
+      telegram.find((c) => c.method === "editMessageText" && String(c.args.text).includes("https://t3.example/t1")),
+    );
+    const toast = await until("callback answered", () => telegram.find((c) => c.method === "answerCallbackQuery" && c.args.callback_query_id === "cb1"));
+    assert.equal(toast.args.text, "Approved");
+
+    // Approving again from Slack (by the owner) can't launch twice.
+    const slackApproveValue = ((approvalMsg.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[0]?.value as string;
+    click(OWNER, "locum_approve", slackApproveValue);
+    await settle();
+    assert.equal(launches.length, 1);
+
+    // --- Ignore path, and only the owner can answer in Slack -------------------------------
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> another question`, ts: "300.1" });
+    const eph2 = await until("second offer", () => calls("chat.postEphemeral")[1]);
+    assert.equal(eph2.args.thread_ts, undefined, "top-level ping gets a top-level ephemeral");
+    const ping2 = ((eph2.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[0]?.value as string;
+    click(SAM, "locum_handover", ping2);
+    const approval2 = await until("second approval", () => calls("chat.postMessage").filter((c) => c.args.channel === BOT_DM)[1]);
+    const approval2Id = ((approval2.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[0]?.value as string;
+    click(SAM, "locum_ignore", approval2Id);
+    await settle();
+    assert.equal(state.getApproval(approval2Id)?.status, "pending", "non-owner clicks are ignored");
+    click(OWNER, "locum_ignore", approval2Id);
+    await until("ignored", () => state.getApproval(approval2Id)?.status === "ignored");
+    await until("Slack shows ignored", () => calls("chat.update").find((c) => String(c.args.text).endsWith("Ignored.")));
+
+    // --- Dismiss path ----------------------------------------------------------------------
+    sendEvent({ type: "message", channel: "D55", channel_type: "im", user: SAM, text: "quick DM question", ts: "400.1" });
+    const eph3 = await until("DM offer", () => calls("chat.postEphemeral")[2]);
+    const ping3 = ((eph3.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[1]?.value as string;
+    click(SAM, "locum_dismiss", ping3);
+    await until("dismiss update", () => responds.find((r) => String(r.text).includes("when they're back")));
+
+    // --- Flow 2: owner prefix in a thread ----------------------------------------------------
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: OWNER, text: "!a summarise the decision", ts: "500.2", thread_ts: "500.1" });
+    await until("prefix launch", () => launches[1]);
+    assert.equal(launches[1]?.clientRequestId, "C1:500.2");
+    assert.match(launches[1]?.message ?? "", /summarise the decision/);
+    assert.match(launches[1]?.message ?? "", /archives\/C1\/p5001/);
+    const del = await until("prefix delete", () => calls("chat.delete")[0]);
+    assert.equal(del.token, "xoxp-1");
+    assert.equal(del.args.ts, "500.2");
+    const ownerEph = await until("owner ephemeral", () => calls("chat.postEphemeral").find((c) => c.args.user === OWNER));
+    assert.match(String(ownerEph.args.text), /https:\/\/t3\.example\/t2/);
+    assert.equal(ownerEph.args.thread_ts, "500.1");
+
+    // Prefix at top level targets the channel.
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: OWNER, text: "!a post a status update", ts: "600.1" });
+    await until("top-level prefix launch", () => launches[2]);
+    assert.match(launches[2]?.message ?? "", /https:\/\/team\.slack\.com\/archives\/C1\b(?!\/p)/);
+
+    // --- Manual override: "back" stops offers ---------------------------------------------
+    sendEvent({ type: "message", channel: BOT_DM, channel_type: "im", user: OWNER, text: "back", ts: "700.1" });
+    await until("override ack", () => calls("chat.postMessage").find((c) => c.args.channel === BOT_DM && String(c.args.text).includes("Welcome back")));
+    const before = calls("chat.postEphemeral").length;
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> are you there?`, ts: "800.1" });
+    await settle();
+    assert.equal(calls("chat.postEphemeral").length, before);
+
+    // Telegram /away turns it back on.
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "/away until 2099-01-01" } });
+    await until("telegram ack", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("marked as away")));
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> now?`, ts: "900.1" });
+    await until("offer after /away", () => calls("chat.postEphemeral").length > before);
+
+    // Nothing user-visible in Slack says "Locum".
+    const visible = slack
+      .filter((c) => ["chat.postEphemeral", "chat.postMessage", "chat.update"].includes(c.method))
+      .map((c) => JSON.stringify({ text: c.args.text, blocks: c.args.blocks }).replace(/"action_id":"locum_\w+"/g, ""));
+    for (const v of [...visible, ...responds.map((r) => String(r.text))]) assert.doesNotMatch(v, /locum/i);
+  } finally {
+    await stop();
+    wss.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});
