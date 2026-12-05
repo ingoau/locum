@@ -1,0 +1,19 @@
+# systemd user unit. Install:
+#   cp deploy/locum.service ~/.config/systemd/user/locum.service   # then fix WorkingDirectory
+#   systemctl --user daemon-reload && systemctl --user enable --now locum
+#   journalctl --user -u locum -f
+[Unit]
+Description=Locum (Slack away assistant)
+After=network-online.target t3code.service
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/locum
+ExecStart=/usr/bin/env node src/main.ts
+# node and t3 must be on PATH; adjust if they live elsewhere.
+Environment=PATH=%h/.local/bin:%h/.local/opt/node/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
