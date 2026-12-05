@@ -12,6 +12,8 @@ import {
   isDirectMessage,
   isPing,
   normalizeMessage,
+  overrideExpired,
+  type OverrideMode,
   parseOverride,
   parsePrefix,
   plainSlackText,
@@ -56,6 +58,9 @@ const ACTION = {
   dismiss: "locum_dismiss",
   approve: "locum_approve",
   ignore: "locum_ignore",
+  setAway: "locum_set_away",
+  setBack: "locum_set_back",
+  setAuto: "locum_set_auto",
 } as const;
 
 export async function startLocum(
@@ -145,7 +150,8 @@ export async function startLocum(
   // --- Away detection ------------------------------------------------------------------------
   function readOverride(): OverrideCommand {
     const raw = state.get("override");
-    return raw ? (JSON.parse(raw) as OverrideCommand) : { mode: "auto" };
+    const o: OverrideCommand = raw ? (JSON.parse(raw) as OverrideCommand) : { mode: "auto" };
+    return o.mode === "away" && overrideExpired(o.returnDate, new Date()) ? { mode: "auto" } : o;
   }
 
   function common(): TemplateVars<"override_ack_auto"> {
@@ -179,11 +185,58 @@ export async function startLocum(
     });
   }
 
+  /** Sets the manual override and refreshes the status panels everywhere. */
   function applyOverride(cmd: OverrideCommand): string {
     state.set("override", JSON.stringify(cmd.mode === "away" ? cmd : { mode: cmd.mode }));
     log.info("away override set", { ...cmd });
+    void publishHome().catch((e: unknown) => log.warn("couldn't refresh App Home", { error: String(e) }));
     const name = cmd.mode === "away" ? "override_ack_away" : cmd.mode === "back" ? "override_ack_back" : "override_ack_auto";
     return render(name, common());
+  }
+
+  /** One line describing the current mode and whether the assistant is being offered. */
+  async function statusLine(opts?: { slack?: boolean }): Promise<string> {
+    const mode = readOverride().mode;
+    if (mode === "away") return render("status_override_away", common(), opts);
+    if (mode === "back") return render("status_override_back", common(), opts);
+    return render((await ownerAway()) ? "status_auto_away" : "status_auto_available", common(), opts);
+  }
+
+  const MODES: [OverrideMode, "button_away" | "button_back" | "button_auto", string][] = [
+    ["away", "button_away", ACTION.setAway],
+    ["back", "button_back", ACTION.setBack],
+    ["auto", "button_auto", ACTION.setAuto],
+  ];
+
+  /** The owner's App Home: current state plus Away / Available / Automatic buttons. */
+  async function publishHome(userId = ownerId): Promise<void> {
+    if (userId !== ownerId) {
+      await client.views.publish({
+        user_id: userId,
+        view: { type: "home", blocks: [{ type: "section", text: { type: "mrkdwn", text: render("home_not_owner", common(), { slack: true }) } }] },
+      });
+      return;
+    }
+    const current = readOverride().mode;
+    await client.views.publish({
+      user_id: ownerId,
+      view: {
+        type: "home",
+        blocks: [
+          { type: "section", text: { type: "mrkdwn", text: await statusLine({ slack: true }) } },
+          {
+            type: "actions",
+            elements: MODES.map(([mode, label, actionId]) => ({
+              type: "button",
+              action_id: actionId,
+              value: mode,
+              text: { type: "plain_text", text: render(label, common()) },
+              ...(mode === current ? { style: "primary" } : {}),
+            })),
+          },
+        ],
+      },
+    });
   }
 
   // --- Approvals -----------------------------------------------------------------------------
@@ -225,10 +278,8 @@ export async function startLocum(
     }
     if (telegram) {
       try {
-        const messageId = await telegram.send(render("approval_request", vars), [
-          { text: buttons.approve, data: `approve:${a.id}` },
-          { text: buttons.ignore, data: `ignore:${a.id}` },
-        ]);
+        // The reply keyboard switches to Approve / Ignore for this (the newest) request.
+        const messageId = await telegram.send(render("approval_request", vars), { keyboard: [buttons.approve, buttons.ignore] });
         state.setApprovalMessages(a.id, { telegramMessageId: messageId });
       } catch (e) {
         log.error("couldn't send Telegram approval", { error: String(e) });
@@ -236,8 +287,32 @@ export async function startLocum(
     }
   }
 
-  /** Replaces every copy of the approval request with `status` (and no buttons). */
-  async function updateApproval(id: string, status: string, slackStatus: string): Promise<void> {
+  /** The approval the Telegram keyboard currently answers: the newest pending one sent there. */
+  function telegramCurrentApproval(): Approval | undefined {
+    return telegram ? state.latestPendingTelegramApproval() : undefined;
+  }
+
+  /** Approve / Ignore while a request is waiting on Telegram, otherwise the mode buttons. */
+  function telegramKeyboard(): string[] {
+    const current = telegramCurrentApproval();
+    if (current) {
+      const vars = pingVars(current.ping);
+      return [render("approval_button_approve", vars), render("approval_button_ignore", vars)];
+    }
+    return MODES.map(([, label]) => render(label, common()));
+  }
+
+  async function telegramSend(text: string, replyTo?: number): Promise<number | undefined> {
+    return telegram?.send(text, { keyboard: telegramKeyboard(), replyTo });
+  }
+
+  /**
+   * Shows an outcome on every copy of the approval request. Slack gets the status appended and its
+   * buttons removed. Telegram gets the final outcome as a reply to the request, and its keyboard
+   * goes back to the mode buttons (or on to the next waiting request, which is re-sent so it's
+   * clear what Approve / Ignore now refer to).
+   */
+  async function updateApproval(id: string, status: string, slackStatus: string, final: boolean): Promise<void> {
     const a = state.getApproval(id);
     if (!a) return;
     const vars = pingVars(a.ping);
@@ -247,10 +322,17 @@ export async function startLocum(
         .update({ channel: a.slackChannel, ts: a.slackTs, text, blocks: approvalBlocks(text) as never })
         .catch((e: unknown) => log.error("couldn't update Slack approval", { error: String(e) }));
     }
-    if (telegram && a.telegramMessageId) {
-      await telegram
-        .edit(a.telegramMessageId, `${render("approval_request", vars)}\n\n${status}`)
-        .catch((e: unknown) => log.error("couldn't update Telegram approval", { error: String(e) }));
+    if (telegram && a.telegramMessageId && final) {
+      try {
+        await telegramSend(status, a.telegramMessageId);
+        const next = telegramCurrentApproval();
+        if (next) {
+          const messageId = await telegramSend(render("approval_request", pingVars(next.ping)));
+          state.setApprovalMessages(next.id, { telegramMessageId: messageId });
+        }
+      } catch (e) {
+        log.error("couldn't update Telegram approval", { error: String(e) });
+      }
     }
   }
 
@@ -258,20 +340,21 @@ export async function startLocum(
     const a = state.getApproval(id);
     if (!a) return;
     const vars = pingVars(a.ping);
-    await updateApproval(id, render(name, vars), render(name, vars, { slack: true }));
+    // "Approved, starting…" is only an interim note; Telegram waits for the task link.
+    await updateApproval(id, render(name, vars), render(name, vars, { slack: true }), name !== "approval_approved");
   }
 
-  /** The owner's answer, from Slack or Telegram. Returns a short status for toasts. */
-  async function decide(id: string, decision: Decision): Promise<string> {
+  /** The owner's answer, from Slack or Telegram. */
+  async function decide(id: string, decision: Decision): Promise<void> {
     const r = approvals.resolve(id, decision);
     if (!r.ok) {
       if (r.reason === "expired") await updateApprovalWith(id, "approval_expired");
-      return render(r.reason === "expired" ? "toast_expired" : "toast_already_handled", common());
+      return;
     }
     log.info("approval resolved", { id, decision });
     if (decision === "ignored") {
       await updateApprovalWith(id, "approval_ignored");
-      return render("toast_ignored", common());
+      return;
     }
     await updateApprovalWith(id, "approval_approved");
     const p = r.approval.ping;
@@ -283,12 +366,11 @@ export async function startLocum(
         clientRequestId: `${p.channel}:${p.ts}`,
       });
       const started = { ...pingVars(p), task_link: task.link };
-      await updateApproval(id, render("approval_task_started", started), render("approval_task_started", started, { slack: true }));
+      await updateApproval(id, render("approval_task_started", started), render("approval_task_started", started, { slack: true }), true);
     } catch (e) {
       log.error("task launch failed", { id, error: String(e) });
       await updateApprovalWith(id, "approval_task_failed");
     }
-    return render("toast_approved", common());
   }
 
   // --- Flow 1: someone pings the owner -------------------------------------------------------
@@ -423,18 +505,40 @@ export async function startLocum(
     });
   }
 
+  app.event("app_home_opened", async ({ event }) => {
+    if (event.tab !== "home") return;
+    await publishHome(event.user).catch((e: unknown) => log.warn("couldn't publish App Home", { error: String(e) }));
+  });
+
+  for (const [mode, , actionId] of MODES) {
+    app.action(actionId, async ({ ack, body }) => {
+      await ack();
+      if (body.user.id !== ownerId) return;
+      applyOverride({ mode });
+    });
+  }
+
   app.error(async (e) => log.error("slack error", { error: String(e) }));
 
   // --- Telegram ------------------------------------------------------------------------------
   const telegramLoop = telegram?.run({
-    onCallback: async (data) => {
-      const [kind, id] = data.split(":");
-      if (!id || (kind !== "approve" && kind !== "ignore")) return undefined;
-      return decide(id, kind === "approve" ? "approved" : "ignored");
-    },
     onText: async (text) => {
-      const cmd = text.trim().startsWith("/") ? parseOverride(text) : null;
-      return cmd ? applyOverride(cmd) : undefined;
+      const t = text.trim();
+      const current = telegramCurrentApproval();
+      if (current) {
+        const vars = pingVars(current.ping);
+        if (t === render("approval_button_approve", vars)) return decide(current.id, "approved");
+        if (t === render("approval_button_ignore", vars)) return decide(current.id, "ignored");
+      }
+      const mode = MODES.find(([, label]) => t === render(label, common()))?.[0];
+      const cmd = mode ? { mode } : t.startsWith("/") ? parseOverride(t) : null;
+      if (cmd) {
+        const ack = applyOverride(cmd);
+        await telegramSend(`${ack}\n\n${await statusLine()}`);
+        return;
+      }
+      // /status, /start, or anything else (e.g. a stale button): show the state and refresh the keyboard.
+      await telegramSend(await statusLine());
     },
   });
 
@@ -450,6 +554,7 @@ export async function startLocum(
   await sweep();
 
   await app.start();
+  await publishHome().catch((e: unknown) => log.warn("couldn't publish App Home", { error: String(e) }));
   log.info("Locum is running", { telegram: Boolean(telegram), slackApprovals: Boolean(botDm) });
 
   return async () => {

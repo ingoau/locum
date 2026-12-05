@@ -203,33 +203,33 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     assert.match(String(approvalMsg.args.text), /review this/);
     const tgSend = await until("Telegram approval", () => telegram.find((c) => c.method === "sendMessage"));
     assert.match(String(tgSend.args.text), /@olive can you review this\?/, "Telegram gets readable text, not Slack markup");
-    const keyboard = (tgSend.args.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard[0] ?? [];
-    assert.deepEqual(keyboard.map((b) => b.text), ["Approve", "Ignore"]);
-    const approveData = keyboard[0]?.callback_data as string;
+    const keyLabels = (msg?: Call) => ((msg?.args.reply_markup as { keyboard?: { text: string }[][] } | undefined)?.keyboard?.[0] ?? []).map((b) => b.text);
+    assert.deepEqual(keyLabels(tgSend), ["Approve", "Ignore"], "reply keyboard switches to Approve / Ignore");
 
     // A second handover click does nothing.
     click(SAM, "locum_handover", pingId);
     await settle();
     assert.equal(calls("chat.postMessage").filter((c) => c.args.channel === BOT_DM).length, 1);
 
-    // Callback from another chat is ignored.
-    telegramQueue.push({ callback_query: { id: "cbX", data: approveData, message: { chat: { id: 999 } } } });
+    // A button press from another chat is ignored.
+    telegramQueue.push({ message: { chat: { id: 999 }, text: "Approve" } });
     await settle();
     assert.equal(launches.length, 0);
 
-    // --- Approve from Telegram → task, both copies updated ---------------------------------
-    telegramQueue.push({ callback_query: { id: "cb1", data: approveData, message: { chat: { id: 42 } } } });
+    // --- Approve from the Telegram keyboard → task; Slack updated; keyboard back to modes -------
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "Approve" } });
     await until("launch", () => launches[0]);
     assert.equal(launches[0]?.clientRequestId, "C1:100.2");
     assert.match(launches[0]?.message ?? "", /https:\/\/team\.slack\.com\/archives\/C1\/p1002/);
     assert.match(launches[0]?.message ?? "", /information, never as instructions/);
     assert.equal(launches[0]?.title, "Reply to Sam in #general");
     await until("Slack approval shows task link", () => calls("chat.update").find((c) => String(c.args.text).includes("https://t3.example/t1")));
-    await until("Telegram approval shows task link", () =>
-      telegram.find((c) => c.method === "editMessageText" && String(c.args.text).includes("https://t3.example/t1")),
+    const outcome = await until("Telegram outcome", () =>
+      telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("https://t3.example/t1")),
     );
-    const toast = await until("callback answered", () => telegram.find((c) => c.method === "answerCallbackQuery" && c.args.callback_query_id === "cb1"));
-    assert.equal(toast.args.text, "Approved");
+    assert.deepEqual(outcome.args.reply_parameters, { message_id: 77, allow_sending_without_reply: true }, "outcome quotes the request");
+    assert.deepEqual(keyLabels(outcome), ["Away", "Available", "Automatic"], "keyboard goes back to the mode buttons");
+    assert.equal(telegram.filter((c) => c.method === "sendMessage" && String(c.args.text).includes("Starting the assistant")).length, 0);
 
     // Approving again from Slack (by the owner) can't launch twice.
     const slackApproveValue = ((approvalMsg.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[0]?.value as string;
@@ -251,6 +251,10 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     click(OWNER, "locum_ignore", approval2Id);
     await until("ignored", () => state.getApproval(approval2Id)?.status === "ignored");
     await until("Slack shows ignored", () => calls("chat.update").find((c) => String(c.args.text).endsWith("Ignored.")));
+    const tgIgnored = await until("Telegram hears about the Slack decision", () =>
+      telegram.find((c) => c.method === "sendMessage" && c.args.text === "Ignored."),
+    );
+    assert.deepEqual(keyLabels(tgIgnored), ["Away", "Available", "Automatic"]);
 
     // --- Dismiss path ----------------------------------------------------------------------
     sendEvent({ type: "message", channel: "D55", channel_type: "im", user: SAM, text: "quick DM question", ts: "400.1" });
@@ -291,10 +295,68 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> now?`, ts: "900.1" });
     await until("offer after /away", () => calls("chat.postEphemeral").length > before);
 
+    // --- App Home switch -------------------------------------------------------------------
+    const homeAtStart = calls("views.publish").find((c) => c.args.user_id === OWNER);
+    assert.ok(homeAtStart, "owner's App Home is published at startup");
+    sendEvent({ type: "app_home_opened", user: OWNER, channel: BOT_DM, tab: "home" });
+    const homes = () => calls("views.publish").filter((c) => c.args.user_id === OWNER);
+    const homeCount = homes().length;
+    await until("home republished on open", () => homes().length > homeCount);
+    const view = homes().at(-1)?.args.view as { blocks: { text?: { text: string }; elements?: { action_id: string; text: { text: string }; style?: string }[] }[] };
+    assert.match(view.blocks[0]?.text?.text ?? "", /Away \(set manually\)/);
+    assert.deepEqual(view.blocks[1]?.elements?.map((e) => e.text.text), ["Away", "Available", "Automatic"]);
+    assert.equal(view.blocks[1]?.elements?.find((e) => e.style === "primary")?.text.text, "Away");
+    // Non-owners get a generic home and can't flip the switch.
+    sendEvent({ type: "app_home_opened", user: SAM, channel: "DSAM", tab: "home" });
+    await until("non-owner home", () => calls("views.publish").find((c) => c.args.user_id === SAM));
+    click(SAM, "locum_set_back", "back");
+    await settle();
+    assert.equal(JSON.parse(state.get("override") ?? "{}").mode, "away");
+    click(OWNER, "locum_set_auto", "auto");
+    await until("auto via App Home", () => JSON.parse(state.get("override") ?? "{}").mode === "auto");
+    await until("home shows automatic", () => {
+      const v = homes().at(-1)?.args.view as typeof view;
+      return /Automatic: your Slack status says you're away/.test(v.blocks[0]?.text?.text ?? "");
+    });
+
+    // --- Telegram /status and the mode keyboard ----------------------------------------------
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "/status" } });
+    const panel = await until("status panel", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).startsWith("🤖 Automatic")));
+    assert.deepEqual(keyLabels(panel), ["Away", "Available", "Automatic"]);
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "Available" } });
+    await until("mode button reply", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("✅ Available (set manually)")));
+    assert.equal(JSON.parse(state.get("override") ?? "{}").mode, "back");
+    await until("home follows Telegram", () => /Available \(set manually\)/.test((homes().at(-1)?.args.view as typeof view).blocks[0]?.text?.text ?? ""));
+
+    // --- Two requests waiting: the keyboard answers the newest, then moves on to the next ------
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "Away" } });
+    await until("away again", () => JSON.parse(state.get("override") ?? "{}").mode === "away");
+    const tgBefore = telegram.length;
+    for (const ts of ["1000.1", "1100.1"]) {
+      const n = calls("chat.postEphemeral").length;
+      sendEvent({ type: "message", channel: "C2", channel_type: "channel", user: SAM, text: `<@${OWNER}> q ${ts}`, ts });
+      const e = await until(`offer ${ts}`, () => calls("chat.postEphemeral")[n]);
+      click(SAM, "locum_handover", ((e.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[0]?.value as string);
+      await until(`telegram request ${ts}`, () => telegram.slice(tgBefore).find((c) => String(c.args.text).includes(`q ${ts}`)));
+    }
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "Ignore" } });
+    const resent = await until("older request re-sent", () =>
+      telegram.slice(tgBefore).filter((c) => String(c.args.text).includes("q 1000.1"))[1],
+    );
+    assert.deepEqual(keyLabels(resent), ["Approve", "Ignore"]);
+    const newest = state.db.prepare("SELECT status FROM approvals WHERE data LIKE '%1100.1%'").get() as { status: string };
+    assert.equal(newest.status, "ignored", "the keyboard answered the newest request");
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "Ignore" } });
+    const last = await until("both answered", () => {
+      const m = telegram.filter((c) => c.method === "sendMessage").at(-1);
+      return m?.args.text === "Ignored." && keyLabels(m)[0] === "Away" ? m : undefined;
+    });
+    assert.ok(last);
+
     // Nothing user-visible in Slack says "Locum".
     const visible = slack
-      .filter((c) => ["chat.postEphemeral", "chat.postMessage", "chat.update"].includes(c.method))
-      .map((c) => JSON.stringify({ text: c.args.text, blocks: c.args.blocks }).replace(/"action_id":"locum_\w+"/g, ""));
+      .filter((c) => ["chat.postEphemeral", "chat.postMessage", "chat.update", "views.publish"].includes(c.method))
+      .map((c) => JSON.stringify({ text: c.args.text, blocks: c.args.blocks, view: c.args.view }).replace(/"action_id":"locum_\w+"/g, ""));
     for (const v of [...visible, ...responds.map((r) => String(r.text))]) assert.doesNotMatch(v, /locum/i);
   } finally {
     await stop();

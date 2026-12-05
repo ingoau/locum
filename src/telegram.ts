@@ -1,24 +1,24 @@
 // Optional Telegram approvals over long polling (no public URL needed).
-// Only callbacks and commands from the configured chat ID are accepted.
+// Uses Telegram's reply keyboard (the buttons that replace the phone keyboard): pressing a button
+// just sends its label as a message. Only messages from the configured chat ID are accepted.
 
 import { log } from "./log.ts";
 
-export interface TelegramButton {
-  text: string;
-  data: string;
+export interface TelegramHandlers {
+  /** A text message from the owner's chat: a command or a keyboard button label. */
+  onText(text: string): Promise<void>;
 }
 
-export interface TelegramHandlers {
-  /** A button press. Returns the toast text to show, if any. */
-  onCallback(data: string): Promise<string | undefined>;
-  /** A text message (e.g. `/away`). Returns a reply to send, if any. */
-  onText(text: string): Promise<string | undefined>;
+export interface SendOptions {
+  /** Reply-keyboard button labels to show from now on (one row). */
+  keyboard?: string[];
+  /** Quote this earlier message. */
+  replyTo?: number;
 }
 
 interface Update {
   update_id: number;
   message?: { chat: { id: number }; text?: string };
-  callback_query?: { id: string; data?: string; message?: { chat: { id: number } } };
 }
 
 export class Telegram {
@@ -46,32 +46,23 @@ export class Telegram {
     return json.result;
   }
 
-  private keyboard(buttons: TelegramButton[]) {
-    return buttons.length ? { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] } : undefined;
-  }
-
-  async send(text: string, buttons: TelegramButton[] = []): Promise<number> {
+  async send(text: string, opts: SendOptions = {}): Promise<number> {
     const msg = await this.api<{ message_id: number }>("sendMessage", {
       chat_id: this.chatId,
       text,
       link_preview_options: { is_disabled: true },
-      reply_markup: this.keyboard(buttons),
+      ...(opts.replyTo ? { reply_parameters: { message_id: opts.replyTo, allow_sending_without_reply: true } } : {}),
+      ...(opts.keyboard?.length
+        ? {
+            reply_markup: {
+              keyboard: [opts.keyboard.map((text) => ({ text }))],
+              resize_keyboard: true,
+              is_persistent: true,
+            },
+          }
+        : {}),
     });
     return msg.message_id;
-  }
-
-  async edit(messageId: number, text: string, buttons: TelegramButton[] = []): Promise<void> {
-    try {
-      await this.api("editMessageText", {
-        chat_id: this.chatId,
-        message_id: messageId,
-        text,
-        link_preview_options: { is_disabled: true },
-        reply_markup: this.keyboard(buttons) ?? { inline_keyboard: [] },
-      });
-    } catch (e) {
-      if (!String(e).includes("message is not modified")) throw e;
-    }
   }
 
   /** Long-polls until stop() is called. */
@@ -82,36 +73,20 @@ export class Telegram {
         this.abort = new AbortController();
         const updates = await this.api<Update[]>(
           "getUpdates",
-          { offset, timeout: 50, allowed_updates: ["message", "callback_query"] },
+          { offset, timeout: 50, allowed_updates: ["message"] },
           AbortSignal.any([this.abort.signal, AbortSignal.timeout(65_000)]),
         );
         for (const u of updates) {
           offset = u.update_id + 1;
-          await this.handle(u, handlers).catch((e: unknown) => log.error("telegram update failed", { error: String(e) }));
+          const m = u.message;
+          if (!m?.text || String(m.chat.id) !== this.chatId) continue;
+          await handlers.onText(m.text).catch((e: unknown) => log.error("telegram message failed", { error: String(e) }));
         }
       } catch (e) {
         if (this.stopped) break;
         log.warn("telegram polling error; retrying", { error: String(e) });
         await new Promise((r) => setTimeout(r, 5000));
       }
-    }
-  }
-
-  private async handle(u: Update, handlers: TelegramHandlers): Promise<void> {
-    const cb = u.callback_query;
-    if (cb) {
-      if (String(cb.message?.chat.id) !== this.chatId) {
-        await this.api("answerCallbackQuery", { callback_query_id: cb.id });
-        return;
-      }
-      const toast = await handlers.onCallback(cb.data ?? "");
-      await this.api("answerCallbackQuery", { callback_query_id: cb.id, ...(toast ? { text: toast } : {}) });
-      return;
-    }
-    const m = u.message;
-    if (m?.text && String(m.chat.id) === this.chatId) {
-      const reply = await handlers.onText(m.text);
-      if (reply) await this.send(reply);
     }
   }
 

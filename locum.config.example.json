@@ -139,14 +139,22 @@
     "override_ack_back": "Welcome back! You're marked as available, so I won't offer your assistant.",
     // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_OVERRIDE_ACK_AUTO
     "override_ack_auto": "Back to automatic: I'll go by your Slack status.",
-    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_TOAST_APPROVED
-    "toast_approved": "Approved",
-    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_TOAST_IGNORED
-    "toast_ignored": "Ignored",
-    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_TOAST_EXPIRED
-    "toast_expired": "This request has expired",
-    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_TOAST_ALREADY_HANDLED
-    "toast_already_handled": "Already handled",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_STATUS_OVERRIDE_AWAY
+    "status_override_away": "🌴 Away (set manually). People who mention you are offered your assistant, whatever your Slack status says.",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_STATUS_OVERRIDE_BACK
+    "status_override_back": "✅ Available (set manually). Your assistant isn't offered, whatever your Slack status says.",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_STATUS_AUTO_AWAY
+    "status_auto_away": "🤖 Automatic: your Slack status says you're away, so people who mention you are offered your assistant.",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_STATUS_AUTO_AVAILABLE
+    "status_auto_available": "🤖 Automatic: your Slack status says you're around, so your assistant isn't offered.",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_BUTTON_AWAY
+    "button_away": "Away",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_BUTTON_BACK
+    "button_back": "Available",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_BUTTON_AUTO
+    "button_auto": "Automatic",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_HOME_NOT_OWNER
+    "home_not_owner": "This assistant helps out while its owner is away. There's nothing to set up here.",
     // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_LABEL_DIRECT_MESSAGE
     "label_direct_message": "a direct message",
     // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_LABEL_GROUP_DM

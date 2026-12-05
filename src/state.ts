@@ -136,6 +136,14 @@ export class State {
     return this.db.prepare("UPDATE approvals SET status = ? WHERE id = ? AND status = 'pending'").run(to, id).changes === 1;
   }
 
+  /** The newest pending approval that was sent to Telegram (what its keyboard currently answers). */
+  latestPendingTelegramApproval(): Approval | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM approvals WHERE status = 'pending' AND telegram_message_id IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .get() as ApprovalRow | undefined;
+    return row ? toApproval(row) : undefined;
+  }
+
   pendingApprovalsOlderThan(cutoff: number): Approval[] {
     const rows = this.db.prepare("SELECT * FROM approvals WHERE status = 'pending' AND created_at <= ?").all(cutoff) as unknown as ApprovalRow[];
     return rows.map(toApproval);

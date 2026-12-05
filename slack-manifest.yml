@@ -6,7 +6,7 @@ display_information:
   background_color: "#2c2d30"
 features:
   app_home:
-    home_tab_enabled: false
+    home_tab_enabled: true
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
@@ -34,6 +34,9 @@ oauth_config:
       - users:read
 settings:
   event_subscriptions:
+    # App Home: the owner's Away / Available / Automatic switch.
+    bot_events:
+      - app_home_opened
     user_events:
       - message.channels
       - message.groups

@@ -18,7 +18,10 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
    - your Slack status emoji or text matches a pattern (`:palm_tree:`, `:airplane:`, `out of office`, `ooo`, `away`, `on leave`, …, matched case-insensitively as whole words), **or**
    - Do Not Disturb is on, if `away.dndCountsAsAway` is set (it's off by default).
 
-   A **manual override** beats both. DM the bot `away`, `away until <date>`, `back` or `auto`, or use Telegram `/away`, `/back`, `/auto`. `away until 2026-12-24` sets `{{return_date}}`, and if the date can be parsed, the override switches itself back to `auto` after that day.
+   A **manual override** beats both, so you can switch away mode on or off whatever your status says. It has three modes: **Away** (always offer the assistant), **Available** (never offer it) and **Automatic** (follow your status). You can set it in any of these places, and they all stay in sync:
+   - **Slack App Home:** open the app's **Home** tab to see your current state and three buttons. Only you see them; anyone else gets a generic note.
+   - **Telegram:** the reply keyboard (the buttons that replace your phone keyboard) shows **Away / Available / Automatic**. `/status` shows your current state.
+   - **Text commands:** DM the bot `away`, `away until <date>`, `back` or `auto`, or send Telegram `/away`, `/back`, `/auto`. `away until 2026-12-24` sets `{{return_date}}`, and if the date can be parsed, the override switches itself back to Automatic after that day.
 2. **Ping detection.** A ping is a message from someone else that contains `@you`. DMs to you count too (`pings.dmCountsAsPing`).
    - `@here`, `@channel`, `@everyone` and user-group mentions are ignored unless you turn them on.
    - Locum also ignores bots, your own messages, non-message subtypes (joins, topic changes, …) and edits (unless `pings.includeEdits` is on).
@@ -27,7 +30,8 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
    - The channel allowlist/blocklist applies.
 3. **The pinger gets an ephemeral message** in the thread where they pinged you, with **Hand it over** and **No thanks** buttons. It's posted with your user token, so it works in any channel you're in, even ones the bot hasn't joined.
 4. **If they click "Hand it over"**, their ephemeral changes to a "hang tight" note. You then get an **approval request** showing who asked, where, a link, and a preview of their message, with **Approve** and **Ignore** buttons.
-   - It arrives as a **Slack DM from the bot** (on by default; `SLACK_APPROVALS=false` turns it off) and/or on **Telegram** (when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set; only that chat's buttons and commands are accepted).
+   - It arrives as a **Slack DM from the bot** (on by default; `SLACK_APPROVALS=false` turns it off) and/or on **Telegram** (when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set; only messages from that chat are accepted).
+   - On Telegram, the reply keyboard switches to **Approve / Ignore** for the request. Once it's answered (from Telegram or Slack), you get the outcome, including the task link, as a reply to the request, and the keyboard goes back to **Away / Available / Automatic**. If several requests are waiting, the keyboard answers the newest; when that's done, the next one is sent again so it's clear what the buttons refer to.
    - Answering in one place updates the request everywhere (Approved, Ignored or Expired), so it can't be approved twice.
    - Unanswered requests expire after 24 hours by default.
    - Locum refuses to start if no approval channel is enabled.
@@ -109,7 +113,7 @@ Scopes, briefly:
   - `chat:write` posts ephemerals and deletes your `!a` messages.
   - `users:read`, `users.profile:read` and `dnd:read` power away detection.
   - `*:read` is only for channel names.
-- **Bot token:** `chat:write`, `im:write` and `users:read` cover approval DMs and names.
+- **Bot token:** `chat:write`, `im:write` and `users:read` cover approval DMs and names. The `app_home_opened` bot event (no extra scope) drives the App Home switch.
 
 There are no slash commands, because those would be visible to everyone.
 
@@ -117,6 +121,7 @@ There are no slash commands, because those would be visible to everyone.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) → `TELEGRAM_BOT_TOKEN`.
 2. Send the bot a message, then open `https://api.telegram.org/bot<token>/getUpdates` and copy `message.chat.id` → `TELEGRAM_CHAT_ID`.
+3. Once Locum is running, send `/status` to get the keyboard.
 
 ### 3. Configure and run
 
@@ -176,7 +181,7 @@ Placeholders are `{{var}}`. Each template has its own allowed variables, listed 
 | `approval_request`, `approval_button_approve`, `approval_button_ignore`, `approval_approved`, `approval_ignored`, `approval_expired`, `approval_task_started`, `approval_task_failed` | your approval messages (Slack DM and Telegram) |
 | `prefix_task_started`, `prefix_task_failed` | your ephemeral after `!a` |
 | `override_ack_away`, `override_ack_back`, `override_ack_auto` | replies to `away` / `back` / `auto` |
-| `toast_approved`, `toast_ignored`, `toast_expired`, `toast_already_handled` | Telegram button pop-ups |
+| `status_override_away`, `status_override_back`, `status_auto_away`, `status_auto_available`, `button_away`, `button_back`, `button_auto`, `home_not_owner` | the away switch: App Home and Telegram |
 | `label_direct_message`, `label_group_dm` | what `{{channel_name}}` says for DMs |
 | `task_title`, `task_prompt_ping`, `task_prompt_prefix` | the T3 thread title and prompt |
 
@@ -207,6 +212,8 @@ Layout:
 
 - **Ephemeral messages** are only visible to the pinger and aren't stored by Slack. If they reload Slack or switch devices before clicking, the offer is gone. Ephemerals posted with the user token deliver their button clicks to the app over Socket Mode (another app uses the same pattern), but this wasn't tested against live Slack while building Locum.
 - **DND:** `dnd.info` reports snoozes and your DND schedule. Locum treats either as away only when `away.dndCountsAsAway` is on.
+- **Telegram's keyboard answers one request at a time** (the newest). Use the Slack DM to answer an older request directly.
+- **The App Home view refreshes** when you open it or change the mode. It can be up to a minute behind a status change.
 - **Away status is cached for a minute**, so a status change takes up to 60 s to take effect.
 - **Edits** are ignored by default. With `pings.includeEdits`, an edit that adds a mention to a message Locum hasn't handled yet counts as a ping.
 - **User-group mentions** only count for group IDs you list. Locum doesn't have the scope to look up group membership.
