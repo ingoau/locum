@@ -62,6 +62,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
   let nextMessageId = 77;
   let updateId = 1;
   let tsCounter = 1000;
+  let failTelegramSend = "";
 
   const server = createServer(async (req, res) => {
     const url = req.url ?? "";
@@ -82,6 +83,10 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
         const deadline = Date.now() + 200;
         while (!telegramQueue.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
         return reply({ ok: true, result: telegramQueue.splice(0).map((u) => ({ update_id: updateId++, ...u })) });
+      }
+      if (method === "sendMessage" && failTelegramSend && String(args.text).includes(failTelegramSend)) {
+        failTelegramSend = "";
+        return reply({ ok: false, description: "Bad Request: flaky" });
       }
       telegram.push({ method, token: "", args });
       return reply({ ok: true, result: method === "sendMessage" ? { message_id: nextMessageId++ } : true });
@@ -122,8 +127,10 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
 
   let socket: WebSocket | undefined;
   const wss = new WebSocketServer({ server, path: "/ws" });
+  const socketAcks: { envelope_id: string; payload?: Record<string, unknown> }[] = [];
   wss.on("connection", (ws) => {
     socket = ws;
+    ws.on("message", (m) => socketAcks.push(JSON.parse(String(m)) as (typeof socketAcks)[number]));
     ws.send(JSON.stringify({ type: "hello", num_connections: 1 }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -186,6 +193,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
   // Pending T3 questions per thread, as t3_pending_request would report them.
   const pendingQuestions = new Map<string, Map<string, PendingQuestion[]>>();
   const answered: { threadId: string; requestId: string; answers: Record<string, string | string[]> }[] = [];
+  let failNextAnswer = false;
   const launcher = {
     async launch(req: LaunchRequest) {
       launches.push(req);
@@ -198,6 +206,10 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
       return pendingQuestions.get(threadId)?.get(requestId) ?? [];
     },
     async answerPendingRequest(threadId: string, requestId: string, answers: Record<string, string | string[]>) {
+      if (failNextAnswer) {
+        failNextAnswer = false;
+        throw new Error("T3 hiccup");
+      }
       if (!pendingQuestions.get(threadId)?.delete(requestId)) throw new Error("not pending");
       answered.push({ threadId, requestId, answers });
     },
@@ -458,12 +470,23 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
 
     // Telegram: replying straight to the request works too; a later reply can't approve twice.
     const viaReply = await newRequest("1400.1");
+    // A command sent as a reply is still a command, not an approval message.
+    telegramQueue.push({ message: { chat: { id: 42 }, text: "/status", reply_to_message: { message_id: idOf(viaReply.tgMsg) } } });
+    await settle();
+    assert.equal(state.getApproval(viaReply.id)?.status, "pending");
     telegramQueue.push({ message: { chat: { id: 42 }, text: "be brief", reply_to_message: { message_id: idOf(viaReply.tgMsg) } } });
     const replyLaunch = await until("reply launch", () => launchFor("1400.1"));
     assert.match(replyLaunch.message, /be brief/);
     const launchCount = launches.length;
     telegramQueue.push({ message: { chat: { id: 42 }, text: "again", reply_to_message: { message_id: idOf(viaReply.tgMsg) } } });
     await settle();
+    assert.equal(launches.length, launchCount);
+
+    // Submitting the modal after the request was answered elsewhere keeps the modal open with an error.
+    const envelopeOfStaleSubmit = `e${envelope}`;
+    submitView(OWNER, "locum_approve_message_modal", viaReply.id, "too late");
+    const staleAck = await until("stale modal ack", () => socketAcks.find((a) => a.envelope_id === envelopeOfStaleSubmit));
+    assert.deepEqual(staleAck.payload, { response_action: "errors", errors: { message: "This request was already answered, so your message wasn't sent." } });
     assert.equal(launches.length, launchCount);
 
     // --- T3 task questions are forwarded to Telegram ---------------------------------------------
@@ -503,6 +526,30 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     telegramQueue.push({ message: { chat: { id: 42 }, text: "also ping Sam", reply_to_message: { message_id: idOf(q3) } } });
     await until("free-text answer", () => answered[1]);
     assert.deepEqual(answered[1]?.answers, { "Anything else?": "also ping Sam" });
+    // A failed answer reopens the question with its buttons, and answering again retries.
+    pendingQuestions.get("tq")?.set("req4", [{ id: "Retry?", question: "Retry?", options: [{ label: "", description: "" }, { label: "Sure" }] }]);
+    const q5 = await until("q5", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("Retry?")));
+    assert.deepEqual(rows(q5).map((r) => r.map((b) => b.text)), [["Option 1"], ["Sure"]], "empty labels get a fallback");
+    failNextAnswer = true;
+    press(rows(q5)[1]?.[0]?.callback_data as string, idOf(q5));
+    const failed = await until("answer failed", () => telegram.find((c) => c.method === "editMessageText" && c.args.message_id === idOf(q5) && String(c.args.text).includes("Answer again to retry")));
+    assert.deepEqual(rows(failed).map((r) => r.map((b) => b.text)), [["Option 1"], ["Sure"]]);
+    press(rows(q5)[1]?.[0]?.callback_data as string, idOf(q5));
+    await until("retry answered", () => answered.find((a) => a.requestId === "req4"));
+    assert.deepEqual(answered.find((a) => a.requestId === "req4")?.answers, { "Retry?": "Sure" });
+
+    // A question whose Telegram send fails is sent again on the next poll.
+    failTelegramSend = "Flaky?";
+    pendingQuestions.get("tq")?.set("req6", [{ id: "Flaky?", question: "Flaky?", options: [{ label: "Yes" }] }]);
+    await until("flaky question resent", () => !failTelegramSend && telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("Flaky?")));
+    pendingQuestions.get("tq")?.delete("req6");
+
+    // A very long question still fits in one Telegram message.
+    pendingQuestions.get("tq")?.set("req5", [{ id: "long", question: `Long ${"x".repeat(6000)}`, options: [{ label: "Ok" }] }]);
+    const q6 = await until("q6", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("Long xxx")));
+    assert.ok(String(q6.args.text).length <= 4000);
+    pendingQuestions.get("tq")?.delete("req5");
+
     pendingQuestions.get("tq")?.set("req3", [{ id: "Proceed?", question: "Proceed?", options: [{ label: "Yes" }] }]);
     const q4 = await until("q4", () => telegram.find((c) => c.method === "sendMessage" && String(c.args.text).includes("Proceed?")));
     pendingQuestions.get("tq")?.delete("req3");

@@ -17,6 +17,9 @@ import type { Renderer, TemplateVars } from "./templates.ts";
 /** How far back to look for threads Locum launched. */
 const WATCH_MS = 24 * 3600_000;
 const BUTTON_CHARS = 60;
+/** Telegram's limit is 4096 characters per message; keep some room. */
+const MESSAGE_CHARS = 4000;
+const ANSWER_PREVIEW_CHARS = 500;
 
 type Common = TemplateVars<"override_ack_auto">;
 
@@ -59,14 +62,21 @@ export class QuestionForwarder {
       if (!pending.has(requestId)) await this.closeRequest(threadId, requestId, "question_closed");
     }
     for (const requestId of pending) {
-      if (this.state.requestQuestions(threadId, requestId).length) continue;
-      const questions = await this.source.readPendingRequest(threadId, requestId);
-      for (const [idx, data] of questions.entries()) {
-        const q = this.state.insertQuestion({ threadId, requestId, idx, data, link });
-        if (!q) continue;
-        const messageId = await this.telegram.send(this.text(q), { buttons: this.buttons(q) });
-        this.state.updateQuestion(q.id, { telegramMessageId: messageId });
-        log.info("forwarded a task question to Telegram", { threadId, requestId, idx });
+      if (!this.state.requestQuestions(threadId, requestId).length) {
+        // Record every question of the request before sending any, so the set is always complete.
+        const questions = await this.source.readPendingRequest(threadId, requestId);
+        this.state.insertQuestions(questions.map((data, idx) => ({ threadId, requestId, idx, data, link })));
+      }
+      // Send whatever isn't on Telegram yet (new questions, or ones whose send failed last time).
+      for (const q of this.state.requestQuestions(threadId, requestId)) {
+        if (q.status !== "open" || q.telegramMessageId) continue;
+        try {
+          const messageId = await this.telegram.send(this.text(q), { buttons: this.buttons(q) });
+          this.state.updateQuestion(q.id, { telegramMessageId: messageId });
+          log.info("forwarded a task question to Telegram", { threadId, requestId, idx: q.idx });
+        } catch (e) {
+          log.warn("couldn't forward a task question; will retry", { threadId, requestId, idx: q.idx, error: String(e) });
+        }
       }
     }
   }
@@ -91,7 +101,7 @@ export class QuestionForwarder {
     const selected = q.selected.includes(i) ? q.selected.filter((x) => x !== i) : [...q.selected, i].sort((a, b) => a - b);
     this.state.updateQuestion(q.id, { selected });
     const updated = { ...q, selected };
-    if (q.telegramMessageId) await this.telegram.edit(q.telegramMessageId, this.text(updated), this.buttons(updated));
+    await this.editMessage(updated, this.text(updated), this.buttons(updated));
     return true;
   }
 
@@ -105,7 +115,7 @@ export class QuestionForwarder {
 
   private async answer(q: ForwardedQuestion, answer: string | string[]): Promise<void> {
     this.state.updateQuestion(q.id, { status: "answered", answer });
-    if (q.telegramMessageId) await this.telegram.edit(q.telegramMessageId, this.text({ ...q, status: "answered", answer }));
+    await this.editMessage(q, this.text({ ...q, status: "answered", answer }));
     const all = this.state.requestQuestions(q.threadId, q.requestId);
     if (all.some((x) => x.status !== "answered")) return;
     const answers = Object.fromEntries(all.map((x) => [x.question.id, x.answer ?? ""]));
@@ -114,23 +124,32 @@ export class QuestionForwarder {
       log.info("answered a task question from Telegram", { threadId: q.threadId, requestId: q.requestId });
     } catch (e) {
       log.error("couldn't answer a task question", { threadId: q.threadId, requestId: q.requestId, error: String(e) });
-      await this.closeRequest(q.threadId, q.requestId, "question_send_failed");
+      // Reopen the question just answered, so answering it again retries. If the request is gone
+      // in T3 (answered there), the next poll closes it.
+      this.state.updateQuestion(q.id, { status: "open", answer: null, selected: [] });
+      const reopened = { ...q, status: "open" as const, answer: undefined, selected: [] };
+      await this.editMessage(reopened, clip(`${this.text(reopened)}\n\n${this.render("question_send_failed", this.vars(reopened))}`), this.buttons(reopened));
     }
   }
 
-  private async closeRequest(threadId: string, requestId: string, why: "question_closed" | "question_send_failed"): Promise<void> {
+  /** Edits a question's Telegram message; a failed edit is logged, never fatal. */
+  private async editMessage(q: ForwardedQuestion, text: string, buttons?: Button[][]): Promise<void> {
+    if (!q.telegramMessageId) return;
+    await this.telegram
+      .edit(q.telegramMessageId, clip(text), buttons)
+      .catch((e: unknown) => log.warn("couldn't update a forwarded question", { error: String(e) }));
+  }
+
+  private async closeRequest(threadId: string, requestId: string, why: "question_closed"): Promise<void> {
     for (const q of this.state.requestQuestions(threadId, requestId)) {
       this.state.updateQuestion(q.id, { status: "closed" });
-      if (!q.telegramMessageId) continue;
-      await this.telegram
-        .edit(q.telegramMessageId, `${this.text(q, true)}\n\n${this.render(why, this.vars(q))}`)
-        .catch((e: unknown) => log.warn("couldn't update a forwarded question", { error: String(e) }));
+      await this.editMessage(q, `${this.text(q, true)}\n\n${this.render(why, this.vars(q))}`);
     }
   }
 
   private vars(q: ForwardedQuestion): TemplateVars<"question_forwarded"> {
     const options = q.question.options
-      .map((o, i) => `${q.selected.includes(i) ? "☑" : "•"} ${o.label}${o.description && o.description !== o.label ? `: ${o.description}` : ""}`)
+      .map((o, i) => `${q.selected.includes(i) ? "☑" : "•"} ${o.label || `Option ${i + 1}`}${o.description && o.description !== o.label ? `: ${o.description}` : ""}`)
       .join("\n");
     return {
       ...this.common(),
@@ -144,15 +163,15 @@ export class QuestionForwarder {
   private text(q: ForwardedQuestion, base = false): string {
     const vars = this.vars(q);
     const text = this.render("question_forwarded", vars);
-    if (base || q.status !== "answered") return text;
-    const answer = Array.isArray(q.answer) ? q.answer.join(", ") : (q.answer ?? "");
-    return `${text}\n\n${this.render("question_answered", { ...vars, answer })}`;
+    if (base || q.status !== "answered") return clip(text);
+    const answer = truncate(Array.isArray(q.answer) ? q.answer.join(", ") : (q.answer ?? ""), ANSWER_PREVIEW_CHARS);
+    return clip(`${text}\n\n${this.render("question_answered", { ...vars, answer })}`);
   }
 
   private buttons(q: ForwardedQuestion): Button[][] {
     if (q.status !== "open") return [];
     const rows = q.question.options.map((o, i) => [
-      { text: `${q.question.multiSelect && q.selected.includes(i) ? "✓ " : ""}${truncate(o.label, BUTTON_CHARS)}`, data: `q:${q.id}:${i}` },
+      { text: `${q.question.multiSelect && q.selected.includes(i) ? "✓ " : ""}${truncate(o.label || `Option ${i + 1}`, BUTTON_CHARS)}`, data: `q:${q.id}:${i}` },
     ]);
     if (q.question.multiSelect) rows.push([{ text: this.render("question_button_done", this.vars(q)), data: `qd:${q.id}` }]);
     return rows;
@@ -162,6 +181,13 @@ export class QuestionForwarder {
 function optionAnswer(q: PendingQuestion, i: number): string {
   const o = q.options[i];
   return o ? (o.value ?? o.label) : "";
+}
+
+/** Keeps a message under Telegram's length limit, cutting from the middle (the question text). */
+function clip(s: string): string {
+  if (s.length <= MESSAGE_CHARS) return s;
+  const half = MESSAGE_CHARS / 2 - 1;
+  return `${s.slice(0, half)}…${s.slice(s.length - half)}`;
 }
 
 function truncate(s: string, n: number): string {
