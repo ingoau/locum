@@ -41,6 +41,8 @@ const COMMENTS: Record<string, string> = {
   telegram: "Optional Telegram approvals. Prefer the TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID env vars for these.",
   "telegram.botToken": "Bot token from @BotFather.",
   "telegram.chatId": "The only chat whose buttons and commands are accepted.",
+  "telegram.questionPollSeconds":
+    "Forward questions that Locum's own T3 tasks ask to Telegram, with answer buttons. Checked every this many seconds; 0 = off.",
   statePath: "SQLite state file (dedupe, cooldowns, approvals, T3 token). Created with mode 600.",
   templates:
     "Every piece of user-facing text and every task prompt. {{var}} placeholders; using a variable a template doesn't allow is a startup error. Override with LOCUM_TEMPLATE_<NAME> (use \\n for newlines in env).",

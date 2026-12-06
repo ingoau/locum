@@ -11,29 +11,33 @@ export interface Button {
 }
 
 export interface TelegramHandlers {
-  /** A text message from the owner's chat (a command). */
-  onText(text: string): Promise<void>;
+  /** A text message from the owner's chat: a command, or a reply to one of Locum's messages. */
+  onText(text: string, replyToMessageId?: number): Promise<void>;
   /** An inline button press in the owner's chat. */
   onButton(data: string, messageId: number): Promise<void>;
 }
 
 export interface SendOptions {
-  /** Inline buttons on this message (one row). */
-  buttons?: Button[];
+  /** Inline buttons on this message: one row, or a list of rows. */
+  buttons?: Button[] | Button[][];
   /** Quote this earlier message. */
   replyTo?: number;
   /** Clear a reply keyboard left over from older versions. */
   removeKeyboard?: boolean;
+  /** Open the reply box on the owner's phone, so their next message answers this one. */
+  forceReply?: boolean;
 }
 
 interface Update {
   update_id: number;
-  message?: { chat: { id: number }; text?: string };
+  message?: { chat: { id: number }; text?: string; reply_to_message?: { message_id: number } };
   callback_query?: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } };
 }
 
-function markup(buttons?: Button[]) {
-  return { inline_keyboard: buttons?.length ? [buttons.map((b) => ({ text: b.text, callback_data: b.data }))] : [] };
+function markup(buttons?: Button[] | Button[][]) {
+  if (!buttons?.length) return { inline_keyboard: [] };
+  const rows = (Array.isArray(buttons[0]) ? buttons : [buttons]) as Button[][];
+  return { inline_keyboard: rows.map((row) => row.map((b) => ({ text: b.text, callback_data: b.data }))) };
 }
 
 export class Telegram {
@@ -67,13 +71,19 @@ export class Telegram {
       text,
       link_preview_options: { is_disabled: true },
       ...(opts.replyTo ? { reply_parameters: { message_id: opts.replyTo, allow_sending_without_reply: true } } : {}),
-      ...(opts.removeKeyboard ? { reply_markup: { remove_keyboard: true } } : opts.buttons?.length ? { reply_markup: markup(opts.buttons) } : {}),
+      ...(opts.removeKeyboard
+        ? { reply_markup: { remove_keyboard: true } }
+        : opts.forceReply
+          ? { reply_markup: { force_reply: true } }
+          : opts.buttons?.length
+            ? { reply_markup: markup(opts.buttons) }
+            : {}),
     });
     return msg.message_id;
   }
 
   /** Replaces a message's text and buttons (no buttons = remove them). */
-  async edit(messageId: number, text: string, buttons?: Button[]): Promise<void> {
+  async edit(messageId: number, text: string, buttons?: Button[] | Button[][]): Promise<void> {
     try {
       await this.api("editMessageText", {
         chat_id: this.chatId,
@@ -123,7 +133,7 @@ export class Telegram {
       return;
     }
     const m = u.message;
-    if (m?.text && String(m.chat.id) === this.chatId) await handlers.onText(m.text);
+    if (m?.text && String(m.chat.id) === this.chatId) await handlers.onText(m.text, m.reply_to_message?.message_id);
   }
 
   stop(): void {

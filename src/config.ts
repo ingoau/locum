@@ -64,6 +64,11 @@ export interface Config {
     chatId: string;
     /** Message Telegram whenever you switch between away and available. */
     notifyAwayChanges: boolean;
+    /**
+     * Forward questions that Locum's own T3 tasks ask (their prompt tool) to Telegram, with the
+     * options as buttons. Checked every this many seconds; 0 = off.
+     */
+    questionPollSeconds: number;
   };
   statePath: string;
   templates: Templates;
@@ -98,7 +103,7 @@ export const DEFAULT_CONFIG: Config = {
     modelOptions: {},
     t3Command: "t3",
   },
-  telegram: { botToken: "", chatId: "", notifyAwayChanges: true },
+  telegram: { botToken: "", chatId: "", notifyAwayChanges: true, questionPollSeconds: 20 },
   statePath: "locum.db",
   templates: DEFAULT_TEMPLATES,
 };
@@ -139,6 +144,7 @@ export const ENV_MAP: [string, string, Kind][] = [
   ["TELEGRAM_BOT_TOKEN", "telegram.botToken", "string"],
   ["TELEGRAM_CHAT_ID", "telegram.chatId", "string"],
   ["LOCUM_NOTIFY_AWAY_CHANGES", "telegram.notifyAwayChanges", "bool"],
+  ["LOCUM_QUESTION_POLL_SECONDS", "telegram.questionPollSeconds", "number"],
   ["LOCUM_STATE_PATH", "statePath", "string"],
 ];
 

@@ -1,6 +1,7 @@
 import { chmodSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import type { PendingQuestion } from "./launcher.ts";
 
 /** Context of a ping, carried from the ephemeral prompt through approval to the task. */
 export interface PingInfo {
@@ -50,6 +51,53 @@ function toApproval(row: ApprovalRow): Approval {
   };
 }
 
+export type QuestionStatus = "open" | "answered" | "closed";
+
+/** A T3 task's question, forwarded to Telegram. */
+export interface ForwardedQuestion {
+  /** Short id, used in Telegram button data. */
+  id: string;
+  threadId: string;
+  requestId: string;
+  idx: number;
+  question: PendingQuestion;
+  link: string;
+  status: QuestionStatus;
+  answer?: string | string[];
+  /** Option indexes ticked so far (multi-select). */
+  selected: number[];
+  telegramMessageId?: number;
+}
+
+interface QuestionRow {
+  id: string;
+  thread_id: string;
+  request_id: string;
+  idx: number;
+  data: string;
+  link: string;
+  status: QuestionStatus;
+  answer: string | null;
+  selected: string;
+  telegram_message_id: number | null;
+}
+
+function toQuestion(row: QuestionRow): ForwardedQuestion {
+  const answer = row.answer ? (JSON.parse(row.answer) as string | string[] | null) : null;
+  return {
+    id: row.id,
+    threadId: row.thread_id,
+    requestId: row.request_id,
+    idx: row.idx,
+    question: JSON.parse(row.data) as PendingQuestion,
+    link: row.link,
+    status: row.status,
+    answer: answer ?? undefined,
+    selected: JSON.parse(row.selected) as number[],
+    telegramMessageId: row.telegram_message_id ?? undefined,
+  };
+}
+
 /** All of Locum's local state in one small SQLite file. */
 export class State {
   readonly db: DatabaseSync;
@@ -73,6 +121,10 @@ export class State {
         client_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, link TEXT NOT NULL, created_at INTEGER NOT NULL);
       DROP TABLE IF EXISTS offers;
       CREATE TABLE IF NOT EXISTS user_offers (user TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS questions (
+        id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, request_id TEXT NOT NULL, idx INTEGER NOT NULL,
+        data TEXT NOT NULL, link TEXT NOT NULL, status TEXT NOT NULL, answer TEXT, selected TEXT NOT NULL DEFAULT '[]',
+        telegram_message_id INTEGER, created_at INTEGER NOT NULL, UNIQUE (thread_id, request_id, idx));
     `);
   }
 
@@ -134,6 +186,11 @@ export class State {
     return row ? toApproval(row) : undefined;
   }
 
+  approvalByTelegramMessage(messageId: number): Approval | undefined {
+    const row = this.db.prepare("SELECT * FROM approvals WHERE telegram_message_id = ?").get(messageId) as ApprovalRow | undefined;
+    return row ? toApproval(row) : undefined;
+  }
+
   setApprovalMessages(id: string, m: { slackChannel?: string; slackTs?: string; telegramMessageId?: number }): void {
     this.db
       .prepare(
@@ -151,6 +208,60 @@ export class State {
   pendingApprovalsOlderThan(cutoff: number): Approval[] {
     const rows = this.db.prepare("SELECT * FROM approvals WHERE status = 'pending' AND created_at <= ?").all(cutoff) as unknown as ApprovalRow[];
     return rows.map(toApproval);
+  }
+
+  /** Threads Locum launched since `since`, newest first. */
+  launchesSince(since: number): { threadId: string; link: string }[] {
+    const rows = this.db.prepare("SELECT thread_id, link FROM launches WHERE created_at >= ? ORDER BY created_at DESC").all(since) as {
+      thread_id: string;
+      link: string;
+    }[];
+    return rows.map((r) => ({ threadId: r.thread_id, link: r.link }));
+  }
+
+  /** Records one question of a T3 request; returns undefined if it was already recorded. */
+  insertQuestion(q: { threadId: string; requestId: string; idx: number; data: PendingQuestion; link: string }, now = Date.now()): ForwardedQuestion | undefined {
+    const id = randomUUID().slice(0, 8);
+    const changed = this.db
+      .prepare("INSERT OR IGNORE INTO questions (id, thread_id, request_id, idx, data, link, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)")
+      .run(id, q.threadId, q.requestId, q.idx, JSON.stringify(q.data), q.link, now).changes;
+    return changed === 1 ? this.getQuestion(id) : undefined;
+  }
+
+  getQuestion(id: string): ForwardedQuestion | undefined {
+    const row = this.db.prepare("SELECT * FROM questions WHERE id = ?").get(id) as QuestionRow | undefined;
+    return row ? toQuestion(row) : undefined;
+  }
+
+  questionByTelegramMessage(messageId: number): ForwardedQuestion | undefined {
+    const row = this.db.prepare("SELECT * FROM questions WHERE telegram_message_id = ?").get(messageId) as QuestionRow | undefined;
+    return row ? toQuestion(row) : undefined;
+  }
+
+  /** Every question of one T3 request, in order. */
+  requestQuestions(threadId: string, requestId: string): ForwardedQuestion[] {
+    const rows = this.db.prepare("SELECT * FROM questions WHERE thread_id = ? AND request_id = ? ORDER BY idx").all(threadId, requestId) as unknown as QuestionRow[];
+    return rows.map(toQuestion);
+  }
+
+  /** Open requests (thread + request ids) in a thread. */
+  openRequests(threadId: string): string[] {
+    const rows = this.db.prepare("SELECT DISTINCT request_id FROM questions WHERE thread_id = ? AND status = 'open'").all(threadId) as { request_id: string }[];
+    return rows.map((r) => r.request_id);
+  }
+
+  updateQuestion(id: string, u: { status?: QuestionStatus; answer?: string | string[] | null; selected?: number[]; telegramMessageId?: number }): void {
+    const q = this.getQuestion(id);
+    if (!q) return;
+    this.db
+      .prepare("UPDATE questions SET status = ?, answer = ?, selected = ?, telegram_message_id = ? WHERE id = ?")
+      .run(
+        u.status ?? q.status,
+        JSON.stringify(u.answer === undefined ? (q.answer ?? null) : u.answer),
+        JSON.stringify(u.selected ?? q.selected),
+        u.telegramMessageId ?? q.telegramMessageId ?? null,
+        id,
+      );
   }
 
   getLaunch(clientRequestId: string): { threadId: string; link: string } | undefined {
@@ -171,5 +282,6 @@ export class State {
     this.db.prepare("DELETE FROM cooldowns WHERE until < ?").run(now);
     this.db.prepare("DELETE FROM pings WHERE created_at < ?").run(cutoff);
     this.db.prepare("DELETE FROM user_offers WHERE at < ?").run(cutoff);
+    this.db.prepare("DELETE FROM questions WHERE created_at < ? AND status != 'open'").run(cutoff);
   }
 }
