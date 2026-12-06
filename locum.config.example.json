@@ -139,6 +139,8 @@
     "approval_message_prompt": "Your message for the assistant (instructions or extra context). Sending it approves the request.",
     // Variables: owner_name, owner_first_name, return_date, requester_name, channel_name, permalink, message_text, owner_message. Env: LOCUM_TEMPLATE_APPROVAL_WITH_MESSAGE
     "approval_with_message": "📝 Your message: {{owner_message}}",
+    // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_APPROVAL_ALREADY_ANSWERED
+    "approval_already_answered": "This request was already answered, so your message wasn't sent.",
     // Variables: owner_name, owner_first_name, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_APPROVAL_APPROVED
     "approval_approved": "✅ Approved. Starting the assistant…",
     // Variables: owner_name, owner_first_name, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_APPROVAL_IGNORED
@@ -162,7 +164,7 @@
     // Variables: owner_name, owner_first_name, return_date, task_link, header, question, options. Env: LOCUM_TEMPLATE_QUESTION_CLOSED
     "question_closed": "This question was answered or closed elsewhere.",
     // Variables: owner_name, owner_first_name, return_date, task_link, header, question, options. Env: LOCUM_TEMPLATE_QUESTION_SEND_FAILED
-    "question_send_failed": "⚠️ Couldn't send your answer to the assistant. Check the logs.",
+    "question_send_failed": "⚠️ Couldn't send your answer to the assistant. Answer again to retry.",
     // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_OVERRIDE_ACK_AWAY
     "override_ack_away": "You're now marked as away. I'll offer your assistant to people who mention you.",
     // Variables: owner_name, owner_first_name, return_date. Env: LOCUM_TEMPLATE_OVERRIDE_ACK_BACK

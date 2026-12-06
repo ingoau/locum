@@ -556,7 +556,7 @@ export async function startLocum(
     const id = actionValue(body);
     const a = state.getApproval(id);
     if (!a) return;
-    if (a.status !== "pending") return decide(id, "approved"); // refreshes the message to show its real state
+    if (a.status !== "pending") return; // already answered; its message already shows the outcome
     const vars = pingVars(a.ping);
     await c.views.open({
       trigger_id: (body as { trigger_id: string }).trigger_id,
@@ -579,10 +579,14 @@ export async function startLocum(
   });
 
   app.view(ACTION.approveMessageModal, async ({ ack, body, view }) => {
+    if (body.user.id !== ownerId) return ack();
+    const id = view.private_metadata;
+    if (state.getApproval(id)?.status !== "pending") {
+      // Answered elsewhere while the modal was open: keep the modal (and the typed text) and say so.
+      return ack({ response_action: "errors", errors: { message: render("approval_already_answered", common()) } });
+    }
     await ack();
-    if (body.user.id !== ownerId) return;
-    const text = view.state.values.message?.message?.value ?? "";
-    await decide(view.private_metadata, "approved", text);
+    await decide(id, "approved", view.state.values.message?.message?.value ?? "");
   });
 
   // Your status or DND changed: re-check straight away instead of waiting for the minute tick.
@@ -631,10 +635,14 @@ export async function startLocum(
     },
     onText: async (text, replyTo) => {
       if (replyTo && (await questions?.onReply(replyTo, text))) return;
-      // A reply to an approval request (or to its "type your message" prompt) approves it with that message.
-      const approvalId = replyTo ? (state.approvalByTelegramMessage(replyTo)?.id ?? state.get(`tg_message_prompt:${replyTo}`)) : undefined;
-      if (approvalId) {
-        if (replyTo) state.set(`tg_message_prompt:${replyTo}`, undefined);
+      // A reply to a pending approval request (or to its "type your message" prompt) approves it
+      // with that message. Commands are still commands, even as replies.
+      const approvalId =
+        replyTo && !text.trim().startsWith("/")
+          ? (state.approvalByTelegramMessage(replyTo)?.id ?? state.get(`tg_message_prompt:${replyTo}`))
+          : undefined;
+      if (approvalId && state.getApproval(approvalId)?.status === "pending") {
+        state.set(`tg_message_prompt:${replyTo}`, undefined);
         return decide(approvalId, "approved", text);
       }
       const cmd = text.trim().startsWith("/") ? parseOverride(text.trim()) : null;
@@ -653,7 +661,7 @@ export async function startLocum(
   async function askForApprovalMessage(id: string, requestMessageId: number): Promise<void> {
     const a = state.getApproval(id);
     if (!a || !telegram) return;
-    if (a.status !== "pending") return decide(id, "approved"); // refreshes the message to show its real state
+    if (a.status !== "pending") return; // already answered; its message already shows the outcome
     const promptId = await telegram.send(render("approval_message_prompt", pingVars(a.ping)), { replyTo: requestMessageId, forceReply: true });
     state.set(`tg_message_prompt:${promptId}`, id);
   }

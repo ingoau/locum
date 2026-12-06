@@ -184,7 +184,7 @@ Placeholders are `{{var}}`. Each template has its own allowed variables, listed 
 | Template | Used for |
 |---|---|
 | `ephemeral_away`, `ephemeral_button_handover`, `ephemeral_button_dismiss`, `ephemeral_after_handover`, `ephemeral_after_dismiss` | the pinger's ephemeral offer |
-| `approval_request`, `approval_button_approve`, `approval_button_approve_message`, `approval_button_ignore`, `approval_message_prompt`, `approval_with_message`, `approval_approved`, `approval_ignored`, `approval_expired`, `approval_task_started`, `approval_task_failed` | your approval messages (Slack DM and Telegram) |
+| `approval_request`, `approval_button_approve`, `approval_button_approve_message`, `approval_button_ignore`, `approval_message_prompt`, `approval_with_message`, `approval_already_answered`, `approval_approved`, `approval_ignored`, `approval_expired`, `approval_task_started`, `approval_task_failed` | your approval messages (Slack DM and Telegram) |
 | `prefix_task_started`, `prefix_task_failed` | your ephemeral after `!a` |
 | `question_forwarded`, `question_button_done`, `question_answered`, `question_closed`, `question_send_failed` | task questions forwarded to Telegram |
 | `override_ack_away`, `override_ack_back`, `override_ack_auto` | replies to `away` / `back` / `auto` |

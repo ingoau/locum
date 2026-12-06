@@ -55,7 +55,7 @@ export type QuestionStatus = "open" | "answered" | "closed";
 
 /** A T3 task's question, forwarded to Telegram. */
 export interface ForwardedQuestion {
-  /** Short id, used in Telegram button data. */
+  /** Used in Telegram button data. */
   id: string;
   threadId: string;
   requestId: string;
@@ -219,13 +219,19 @@ export class State {
     return rows.map((r) => ({ threadId: r.thread_id, link: r.link }));
   }
 
-  /** Records one question of a T3 request; returns undefined if it was already recorded. */
-  insertQuestion(q: { threadId: string; requestId: string; idx: number; data: PendingQuestion; link: string }, now = Date.now()): ForwardedQuestion | undefined {
-    const id = randomUUID().slice(0, 8);
-    const changed = this.db
-      .prepare("INSERT OR IGNORE INTO questions (id, thread_id, request_id, idx, data, link, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)")
-      .run(id, q.threadId, q.requestId, q.idx, JSON.stringify(q.data), q.link, now).changes;
-    return changed === 1 ? this.getQuestion(id) : undefined;
+  /** Records the questions of a T3 request in one transaction; already-recorded ones are skipped. */
+  insertQuestions(qs: { threadId: string; requestId: string; idx: number; data: PendingQuestion; link: string }[], now = Date.now()): void {
+    const insert = this.db.prepare(
+      "INSERT INTO questions (id, thread_id, request_id, idx, data, link, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?) ON CONFLICT (thread_id, request_id, idx) DO NOTHING",
+    );
+    this.db.exec("BEGIN");
+    try {
+      for (const q of qs) insert.run(randomUUID(), q.threadId, q.requestId, q.idx, JSON.stringify(q.data), q.link, now);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   getQuestion(id: string): ForwardedQuestion | undefined {
