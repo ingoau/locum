@@ -37,6 +37,23 @@ export interface LaunchResult {
   link: string;
 }
 
+/** One question of a pending T3 user-input request (`t3_pending_request` read). */
+export interface PendingQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  options: { label: string; description?: string; value?: string }[];
+  multiSelect?: boolean;
+}
+
+/** Pending questions in T3 threads: list, read and answer them over T3's MCP endpoint. */
+export interface QuestionSource {
+  pendingRequestIds(threadId: string): Promise<string[]>;
+  readPendingRequest(threadId: string, requestId: string): Promise<PendingQuestion[]>;
+  /** `answers` is keyed by question id: a string, or a list of strings for multi-select. */
+  answerPendingRequest(threadId: string, requestId: string, answers: Record<string, string | string[]>): Promise<void>;
+}
+
 interface StoredToken {
   url: string;
   access: RuntimeMode;
@@ -78,7 +95,7 @@ function parseMcpBody(contentType: string, body: string): Record<string, unknown
   return JSON.parse(body) as Record<string, unknown>;
 }
 
-export class Launcher {
+export class Launcher implements QuestionSource {
   private readonly cfg: Config["launcher"];
   private readonly state: State;
   private readonly url: string;
@@ -126,6 +143,20 @@ export class Launcher {
     this.state.recordLaunch(req.clientRequestId, result.threadId, link);
     log.info("task launched", { threadId: result.threadId, link, clientRequestId: req.clientRequestId });
     return { threadId: result.threadId, link };
+  }
+
+  async pendingRequestIds(threadId: string): Promise<string[]> {
+    const r = (await this.callTool("t3_pending_request", { action: "list", threadId })) as { requestIds?: string[] };
+    return r.requestIds ?? [];
+  }
+
+  async readPendingRequest(threadId: string, requestId: string): Promise<PendingQuestion[]> {
+    const r = (await this.callTool("t3_pending_request", { action: "read", threadId, requestId })) as { questions?: PendingQuestion[] };
+    return r.questions ?? [];
+  }
+
+  async answerPendingRequest(threadId: string, requestId: string, answers: Record<string, string | string[]>): Promise<void> {
+    await this.callTool("t3_pending_request", { action: "respond", threadId, requestId, answers });
   }
 
   private async projectArgs(): Promise<Record<string, unknown>> {

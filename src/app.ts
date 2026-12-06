@@ -25,7 +25,8 @@ import {
   type SlackMessage,
 } from "./detect.ts";
 import { Approvals, type Decision } from "./approvals.ts";
-import type { LaunchRequest, LaunchResult } from "./launcher.ts";
+import type { LaunchRequest, LaunchResult, QuestionSource } from "./launcher.ts";
+import { QuestionForwarder } from "./questions.ts";
 import { log } from "./log.ts";
 import type { Approval, PingInfo, State } from "./state.ts";
 import { type Button, Telegram } from "./telegram.ts";
@@ -33,8 +34,12 @@ import { makeRenderer, type TemplateVars } from "./templates.ts";
 
 const { App, LogLevel } = bolt;
 
-export interface TaskLauncher {
+export interface TaskLauncher extends Partial<QuestionSource> {
   launch(req: LaunchRequest): Promise<LaunchResult>;
+}
+
+function isQuestionSource(l: TaskLauncher): l is TaskLauncher & QuestionSource {
+  return Boolean(l.pendingRequestIds && l.readPendingRequest && l.answerPendingRequest);
 }
 
 /** Overrides for tests: point Slack and Telegram at local fakes. */
@@ -52,11 +57,14 @@ export interface Secrets {
 const STATUS_CACHE_MS = 60_000;
 const APPROVAL_PREVIEW_CHARS = 500;
 const PROMPT_MESSAGE_CHARS = 4000;
+const OWNER_MESSAGE_CHARS = 4000;
 
 const ACTION = {
   handover: "locum_handover",
   dismiss: "locum_dismiss",
   approve: "locum_approve",
+  approveMessage: "locum_approve_message",
+  approveMessageModal: "locum_approve_message_modal",
   ignore: "locum_ignore",
   setAway: "locum_set_away",
   setBack: "locum_set_back",
@@ -265,13 +273,14 @@ export async function startLocum(
     };
   }
 
-  function approvalBlocks(text: string, buttons?: { id: string; approve: string; ignore: string }) {
+  function approvalBlocks(text: string, buttons?: { id: string; approve: string; approveMessage: string; ignore: string }) {
     const blocks: Record<string, unknown>[] = [{ type: "section", text: { type: "mrkdwn", text: truncate(text, 2900) } }];
     if (buttons) {
       blocks.push({
         type: "actions",
         elements: [
           { type: "button", style: "primary", action_id: ACTION.approve, value: buttons.id, text: { type: "plain_text", text: buttons.approve } },
+          { type: "button", action_id: ACTION.approveMessage, value: buttons.id, text: { type: "plain_text", text: buttons.approveMessage } },
           { type: "button", action_id: ACTION.ignore, value: buttons.id, text: { type: "plain_text", text: buttons.ignore } },
         ],
       });
@@ -281,7 +290,12 @@ export async function startLocum(
 
   async function sendApproval(a: Approval): Promise<void> {
     const vars = pingVars(a.ping);
-    const buttons = { id: a.id, approve: render("approval_button_approve", vars), ignore: render("approval_button_ignore", vars) };
+    const buttons = {
+      id: a.id,
+      approve: render("approval_button_approve", vars),
+      approveMessage: render("approval_button_approve_message", vars),
+      ignore: render("approval_button_ignore", vars),
+    };
     if (botDm) {
       try {
         const text = render("approval_request", vars, { slack: true });
@@ -296,6 +310,7 @@ export async function startLocum(
         const messageId = await telegram.send(render("approval_request", vars), {
           buttons: [
             { text: buttons.approve, data: `a:${a.id}` },
+            { text: buttons.approveMessage, data: `w:${a.id}` },
             { text: buttons.ignore, data: `i:${a.id}` },
           ],
         });
@@ -338,39 +353,61 @@ export async function startLocum(
     }
   }
 
-  async function updateApprovalWith(id: string, name: "approval_approved" | "approval_ignored" | "approval_expired" | "approval_task_failed") {
+  async function updateApprovalWith(
+    id: string,
+    name: "approval_approved" | "approval_ignored" | "approval_expired" | "approval_task_failed",
+    ownerMessage = "",
+  ) {
     const a = state.getApproval(id);
     if (!a) return;
     const vars = pingVars(a.ping);
-    await updateApproval(id, render(name, vars), render(name, vars, { slack: true }));
+    await updateApproval(id, withNote(render(name, vars), vars, ownerMessage), withNote(render(name, vars, { slack: true }), vars, ownerMessage, true));
   }
 
-  /** The owner's answer, from Slack or Telegram. */
-  async function decide(id: string, decision: Decision): Promise<void> {
+  /** Adds the owner's approval message (if any) under an outcome line. */
+  function withNote(status: string, vars: TemplateVars<"approval_request">, ownerMessage: string, slack = false): string {
+    if (!ownerMessage) return status;
+    return `${status}\n${render("approval_with_message", { ...vars, owner_message: truncate(ownerMessage, APPROVAL_PREVIEW_CHARS) }, { slack })}`;
+  }
+
+  /**
+   * The owner's answer, from Slack or Telegram. `ownerMessage` (approve with message) is added
+   * to the task prompt as the owner's own instructions.
+   */
+  async function decide(id: string, decision: Decision, ownerMessage = ""): Promise<void> {
+    ownerMessage = ownerMessage.trim();
     const r = approvals.resolve(id, decision);
     if (!r.ok) {
       if (r.reason === "expired") await updateApprovalWith(id, "approval_expired");
       return;
     }
-    log.info("approval resolved", { id, decision });
+    log.info("approval resolved", { id, decision, withMessage: Boolean(ownerMessage) });
     if (decision === "ignored") {
       await updateApprovalWith(id, "approval_ignored");
       return;
     }
-    await updateApprovalWith(id, "approval_approved");
+    await updateApprovalWith(id, "approval_approved", ownerMessage);
     const p = r.approval.ping;
     const vars = { ...pingVars(p), message_text: truncate(p.messageText, PROMPT_MESSAGE_CHARS) };
+    let message = render("task_prompt_ping", vars);
+    if (ownerMessage) {
+      message += `\n\n${render("task_prompt_owner_message", { ...vars, owner_message: truncate(ownerMessage, OWNER_MESSAGE_CHARS) })}`;
+    }
     try {
       const task = await launcher.launch({
         title: render("task_title", { ...vars, instructions: "" }),
-        message: render("task_prompt_ping", vars),
+        message,
         clientRequestId: `${p.channel}:${p.ts}`,
       });
       const started = { ...pingVars(p), task_link: task.link };
-      await updateApproval(id, render("approval_task_started", started), render("approval_task_started", started, { slack: true }));
+      await updateApproval(
+        id,
+        withNote(render("approval_task_started", started), started, ownerMessage),
+        withNote(render("approval_task_started", started, { slack: true }), started, ownerMessage, true),
+      );
     } catch (e) {
       log.error("task launch failed", { id, error: String(e) });
-      await updateApprovalWith(id, "approval_task_failed");
+      await updateApprovalWith(id, "approval_task_failed", ownerMessage);
     }
   }
 
@@ -512,6 +549,42 @@ export async function startLocum(
     });
   }
 
+  // Approve with message: a modal with a text box; submitting it approves.
+  app.action(ACTION.approveMessage, async ({ ack, body, client: c }) => {
+    await ack();
+    if (body.user.id !== ownerId) return;
+    const id = actionValue(body);
+    const a = state.getApproval(id);
+    if (!a) return;
+    if (a.status !== "pending") return decide(id, "approved"); // refreshes the message to show its real state
+    const vars = pingVars(a.ping);
+    await c.views.open({
+      trigger_id: (body as { trigger_id: string }).trigger_id,
+      view: {
+        type: "modal",
+        callback_id: ACTION.approveMessageModal,
+        private_metadata: id,
+        title: { type: "plain_text", text: truncate(render("approval_button_approve_message", vars), 24) },
+        submit: { type: "plain_text", text: truncate(render("approval_button_approve", vars), 24) },
+        blocks: [
+          {
+            type: "input",
+            block_id: "message",
+            label: { type: "plain_text", text: truncate(render("approval_message_prompt", vars), 2000) },
+            element: { type: "plain_text_input", action_id: "message", multiline: true, max_length: OWNER_MESSAGE_CHARS },
+          },
+        ],
+      },
+    });
+  });
+
+  app.view(ACTION.approveMessageModal, async ({ ack, body, view }) => {
+    await ack();
+    if (body.user.id !== ownerId) return;
+    const text = view.state.values.message?.message?.value ?? "";
+    await decide(view.private_metadata, "approved", text);
+  });
+
   // Your status or DND changed: re-check straight away instead of waiting for the minute tick.
   const onOwnerStatusEvent = async (userId: string | undefined) => {
     if (userId !== ownerId) return;
@@ -539,17 +612,31 @@ export async function startLocum(
   app.error(async (e) => log.error("slack error", { error: String(e) }));
 
   // --- Telegram ------------------------------------------------------------------------------
+  const questions =
+    telegram && config.telegram.questionPollSeconds > 0 && isQuestionSource(launcher)
+      ? new QuestionForwarder(state, launcher, telegram, render, common)
+      : undefined;
+
   const telegramLoop = telegram?.run({
     onButton: async (data, messageId) => {
+      if (await questions?.onButton(data)) return;
       const [kind, arg = ""] = data.split(":", 2) as [string, string?];
       if (kind === "a" || kind === "i") return decide(arg, kind === "a" ? "approved" : "ignored");
+      if (kind === "w") return askForApprovalMessage(arg, messageId);
       const mode = MODES.find(([m]) => m === arg)?.[0];
       if (kind !== "m" || !mode) return;
       const ack = applyOverride({ mode });
       await telegram?.edit(messageId, `${ack}\n\n${await statusLine()}`, modeButtons());
       await checkAwayChange({ silent: true });
     },
-    onText: async (text) => {
+    onText: async (text, replyTo) => {
+      if (replyTo && (await questions?.onReply(replyTo, text))) return;
+      // A reply to an approval request (or to its "type your message" prompt) approves it with that message.
+      const approvalId = replyTo ? (state.approvalByTelegramMessage(replyTo)?.id ?? state.get(`tg_message_prompt:${replyTo}`)) : undefined;
+      if (approvalId) {
+        if (replyTo) state.set(`tg_message_prompt:${replyTo}`, undefined);
+        return decide(approvalId, "approved", text);
+      }
       const cmd = text.trim().startsWith("/") ? parseOverride(text.trim()) : null;
       if (cmd) {
         const ack = applyOverride(cmd);
@@ -561,6 +648,15 @@ export async function startLocum(
       await telegramSend(await statusLine());
     },
   });
+
+  /** Telegram "Approve with message": opens the reply box; the reply approves (see onText). */
+  async function askForApprovalMessage(id: string, requestMessageId: number): Promise<void> {
+    const a = state.getApproval(id);
+    if (!a || !telegram) return;
+    if (a.status !== "pending") return decide(id, "approved"); // refreshes the message to show its real state
+    const promptId = await telegram.send(render("approval_message_prompt", pingVars(a.ping)), { replyTo: requestMessageId, forceReply: true });
+    state.set(`tg_message_prompt:${promptId}`, id);
+  }
 
   // Older versions used a reply keyboard; clear it from the chat once.
   if (telegram && !state.get("telegram_inline_v1")) {
@@ -582,6 +678,9 @@ export async function startLocum(
   };
   const timer = setInterval(() => void sweep().catch((e: unknown) => log.error("sweep failed", { error: String(e) })), 60_000);
   await sweep();
+  const pollQuestions = () => void questions?.poll().catch((e: unknown) => log.error("question poll failed", { error: String(e) }));
+  const questionTimer = questions ? setInterval(pollQuestions, config.telegram.questionPollSeconds * 1000) : undefined;
+  pollQuestions();
 
   await app.start();
   await publishHome().catch((e: unknown) => log.warn("couldn't publish App Home", { error: String(e) }));
@@ -589,6 +688,7 @@ export async function startLocum(
 
   return async () => {
     clearInterval(timer);
+    clearInterval(questionTimer);
     telegram?.stop();
     await telegramLoop;
     await app.stop();
