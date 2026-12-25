@@ -27,6 +27,7 @@ test("env parses booleans, lists and key=value maps", () => {
   const c = load(undefined, {
     SLACK_APPROVALS: "true",
     LOCUM_DND_COUNTS_AS_AWAY: "yes",
+    LOCUM_NOTIFY_BUTTON: "true",
     LOCUM_CHANNEL_BLOCKLIST: "#random, C123",
     LOCUM_T3_MODEL: "m",
     LOCUM_T3_PROVIDER: "p",
@@ -34,6 +35,7 @@ test("env parses booleans, lists and key=value maps", () => {
     LOCUM_T3_RUNTIME_MODE: "full-access",
   });
   assert.equal(c.away.dndCountsAsAway, true);
+  assert.equal(c.pings.notifyButton, true);
   assert.deepEqual(c.channels.block, ["#random", "C123"]);
   assert.deepEqual(c.launcher.modelOptions, { effort: "high", fast: "true" });
   assert.equal(c.launcher.runtimeMode, "full-access");

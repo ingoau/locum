@@ -39,7 +39,10 @@
     "perUserLimit": 5,
     // The window for perUserLimit, in minutes.
     // Env: LOCUM_PER_USER_WINDOW_MINUTES
-    "perUserWindowMinutes": 30
+    "perUserWindowMinutes": 30,
+    // Add a third button to the offer that notifies you directly (in your Slack DM with the bot and/or Telegram, wherever approvals go) without involving the assistant.
+    // Env: LOCUM_NOTIFY_BUTTON
+    "notifyButton": false
   },
   // Where approval requests go. At least one of Slack DM or Telegram must be on.
   "approvals": {
@@ -123,10 +126,18 @@
     "ephemeral_button_handover": "sure",
     // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_BUTTON_DISMISS
     "ephemeral_button_dismiss": "nah",
+    // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_BUTTON_NOTIFY
+    "ephemeral_button_notify": "it's important, notify me",
     // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_AFTER_HANDOVER
     "ephemeral_after_handover": "ok, sent it on",
     // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_AFTER_DISMISS
     "ephemeral_after_dismiss": "ok!",
+    // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_AFTER_NOTIFY
+    "ephemeral_after_notify": "ok, i've been notified",
+    // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_EPHEMERAL_NOTIFY_FAILED
+    "ephemeral_notify_failed": "sorry, that notification didn't go through. try again?",
+    // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_OWNER_NOTIFICATION
+    "owner_notification": "🔔 {{requester_name}} says this is important, in {{channel_name}}:\n\n{{message_text}}\n\n{{permalink}}",
     // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_APPROVAL_REQUEST
     "approval_request": "{{requester_name}} mentioned you in {{channel_name}} and would like your assistant to help:\n\n{{message_text}}\n\n{{permalink}}",
     // Variables: owner_name, owner_first_name, owner_user_id, return_date, requester_name, channel_name, permalink, message_text. Env: LOCUM_TEMPLATE_APPROVAL_BUTTON_APPROVE

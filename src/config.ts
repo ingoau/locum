@@ -22,6 +22,8 @@ export interface Config {
     /** At most this many offers to any one person per window, across all threads. 0 = no limit. */
     perUserLimit: number;
     perUserWindowMinutes: number;
+    /** Add a button to the offer that messages the owner directly instead of asking for the assistant. */
+    notifyButton: boolean;
   };
   approvals: {
     slack: boolean;
@@ -89,6 +91,7 @@ export const DEFAULT_CONFIG: Config = {
     cooldownMinutes: 30,
     perUserLimit: 5,
     perUserWindowMinutes: 30,
+    notifyButton: false,
   },
   approvals: { slack: true, expiryHours: 24 },
   channels: { allow: [], block: [] },
@@ -126,6 +129,7 @@ export const ENV_MAP: [string, string, Kind][] = [
   ["LOCUM_COOLDOWN_MINUTES", "pings.cooldownMinutes", "number"],
   ["LOCUM_PER_USER_LIMIT", "pings.perUserLimit", "number"],
   ["LOCUM_PER_USER_WINDOW_MINUTES", "pings.perUserWindowMinutes", "number"],
+  ["LOCUM_NOTIFY_BUTTON", "pings.notifyButton", "bool"],
   ["SLACK_APPROVALS", "approvals.slack", "bool"],
   ["LOCUM_APPROVAL_EXPIRY_HOURS", "approvals.expiryHours", "number"],
   ["LOCUM_PREFIX", "prefix.trigger", "string"],

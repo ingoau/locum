@@ -167,12 +167,17 @@ export class State {
     return id;
   }
 
-  /** Moves an offered ping to `handed`/`dismissed` once; returns it, or undefined if already answered. */
-  answerPing(id: string, status: "handed" | "dismissed"): PingInfo | undefined {
+  /** Moves an offered ping to `handed`/`dismissed`/`notified` once; returns it, or undefined if already answered. */
+  answerPing(id: string, status: "handed" | "dismissed" | "notified"): PingInfo | undefined {
     const changed = this.db.prepare("UPDATE pings SET status = ? WHERE id = ? AND status = 'offered'").run(status, id).changes;
     if (changed !== 1) return undefined;
     const row = this.db.prepare("SELECT data FROM pings WHERE id = ?").get(id) as { data: string };
     return JSON.parse(row.data) as PingInfo;
+  }
+
+  /** Makes a `notified` ping answerable again, after the notification couldn't be delivered. */
+  reopenPing(id: string): void {
+    this.db.prepare("UPDATE pings SET status = 'offered' WHERE id = ? AND status = 'notified'").run(id);
   }
 
   insertApproval(ping: PingInfo, now = Date.now()): Approval {
