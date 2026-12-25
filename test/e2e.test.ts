@@ -41,7 +41,7 @@ function parseArgs(body: string, contentType = ""): Record<string, unknown> {
   return out;
 }
 
-async function until<T>(what: string, fn: () => T | undefined | false, ms = 5000): Promise<T> {
+async function until<T>(what: string, fn: () => T | undefined | false, ms = 20_000): Promise<T> {
   const start = Date.now();
   for (;;) {
     const v = fn();
@@ -63,6 +63,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
   let updateId = 1;
   let tsCounter = 1000;
   let failTelegramSend = "";
+  let failSlackPost = "";
 
   const server = createServer(async (req, res) => {
     const url = req.url ?? "";
@@ -94,6 +95,10 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     const method = url.replace(/^\/api\//, "").split("?")[0] as string;
     const args = parseArgs(body, req.headers["content-type"]);
     const token = (req.headers.authorization ?? "").replace(/^Bearer /, "") || String(args.token ?? "");
+    if (method === "chat.postMessage" && failSlackPost && String(args.text).includes(failSlackPost)) {
+      failSlackPost = "";
+      return reply({ ok: false, error: "fake_failure" });
+    }
     slack.push({ method, token, args });
     switch (method) {
       case "apps.connections.open":
@@ -326,6 +331,55 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     const ping3 = ((eph3.args.blocks as { elements?: { value: string }[] }[])[1]?.elements ?? [])[1]?.value as string;
     click(SAM, "locum_dismiss", ping3);
     await until("dismiss update", () => responds.find((r) => String(r.text) === "ok!"));
+
+    // --- Notify button (off by default, so the offers above only had two buttons) -------------
+    config.pings.notifyButton = true;
+    type OfferButton = { action_id: string; value: string; text: { text: string } };
+    const offerButtons = (blocks: unknown) => (blocks as { elements?: OfferButton[] }[])[1]?.elements ?? [];
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> prod is down`, ts: "450.1" });
+    const eph4 = await until("offer with notify button", () => calls("chat.postEphemeral")[3]);
+    const buttons4 = offerButtons(eph4.args.blocks);
+    assert.deepEqual(buttons4.map((b) => b.text.text), ["it's important, notify me", "sure", "nah"]);
+    assert.deepEqual(buttons4.map((b) => b.action_id), ["locum_notify", "locum_handover", "locum_dismiss"]);
+    const ping4 = buttons4[0]?.value as string;
+
+    // Nothing gets through: Sam is told so, and the buttons still work.
+    const respondsBefore = responds.length;
+    failSlackPost = failTelegramSend = "says this is important";
+    click(SAM, "locum_notify", ping4);
+    const notifyFailed = await until("notify failure", () => responds[respondsBefore]);
+    assert.match(String(notifyFailed.text), /didn't go through/);
+    assert.deepEqual(offerButtons(notifyFailed.blocks).map((b) => b.value), [ping4, ping4, ping4]);
+
+    // One of the two getting through is enough.
+    failSlackPost = "says this is important";
+    click(SAM, "locum_notify", ping4);
+    const notified = await until("notify confirmation", () => responds[respondsBefore + 1]);
+    assert.equal(notified.text, "ok, i've been notified");
+    assert.equal(notified.blocks, undefined, "buttons are gone");
+    const isNotice = (c: Call) => String(c.args.text).includes("Sam says this is important, in #general");
+    const tgNotice = telegram.filter((c) => c.method === "sendMessage" && isNotice(c));
+    assert.equal(tgNotice.length, 1);
+    assert.match(String(tgNotice[0]?.args.text), /prod is down[^]*archives\/C1\/p4501/);
+    assert.deepEqual(keyLabels(tgNotice[0]), [], "nothing to approve");
+
+    // Already answered: no second notification, and it can't be handed over as well.
+    click(SAM, "locum_notify", ping4);
+    click(SAM, "locum_handover", ping4);
+    await settle();
+    assert.equal(responds.length, respondsBefore + 2);
+    assert.equal(telegram.filter((c) => c.method === "sendMessage" && isNotice(c)).length, 1);
+
+    // Normally it arrives in both places, and never starts a task.
+    sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: SAM, text: `<@${OWNER}> still down`, ts: "460.1" });
+    const eph5 = await until("another offer", () => calls("chat.postEphemeral")[4]);
+    click(SAM, "locum_notify", offerButtons(eph5.args.blocks)[0]?.value as string);
+    const slackNotice = await until("Slack notification", () => calls("chat.postMessage").find((c) => c.args.channel === BOT_DM && isNotice(c)));
+    assert.equal(slackNotice.token, "xoxb-1");
+    assert.match(String(slackNotice.args.text), /still down/);
+    await until("Telegram notification", () => telegram.find((c) => c.method === "sendMessage" && isNotice(c) && String(c.args.text).includes("still down")));
+    assert.equal(launches.length, 1);
+    config.pings.notifyButton = false;
 
     // --- Flow 2: owner prefix in a thread ----------------------------------------------------
     sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: OWNER, text: "!a summarise the decision", ts: "500.2", thread_ts: "500.1" });
@@ -566,6 +620,11 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     await until("instant status notice", () =>
       telegram.slice(tgMark2).find((c) => c.method === "sendMessage" && String(c.args.text).startsWith("🤖 Automatic: your Slack status says you're around")),
     );
+
+    // The App Home follows too. Let that request finish: if the fake server closes first, Slack's
+    // client keeps retrying it and the test process never exits.
+    await until("home follows the status", () => /you're around/.test((homes().at(-1)?.args.view as typeof view).blocks[0]?.text?.text ?? ""));
+    await settle();
 
     // The prefix never deletes messages by default.
     assert.equal(calls("chat.delete").length, 0);

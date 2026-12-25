@@ -18,6 +18,8 @@ const COMMENTS: Record<string, string> = {
   "pings.cooldownMinutes": "Per person, per thread: don't offer the assistant again within this many minutes.",
   "pings.perUserLimit": "Per person, across all threads: offer the assistant at most this many times per window. 0 = no limit.",
   "pings.perUserWindowMinutes": "The window for perUserLimit, in minutes.",
+  "pings.notifyButton":
+    "Add a third button to the offer that notifies you directly (in your Slack DM with the bot and/or Telegram, wherever approvals go) without involving the assistant.",
   channels:
     "Which channels Locum works in, for pings and the prefix. Entries are channel IDs or names (with or without #). DMs aren't filtered here.",
   "channels.allow": "Only these channels. Empty = all channels.",

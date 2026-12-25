@@ -62,6 +62,7 @@ const OWNER_MESSAGE_CHARS = 4000;
 const ACTION = {
   handover: "locum_handover",
   dismiss: "locum_dismiss",
+  notify: "locum_notify",
   approve: "locum_approve",
   approveMessage: "locum_approve_message",
   approveMessageModal: "locum_approve_message_modal",
@@ -412,6 +413,44 @@ export async function startLocum(
   }
 
   // --- Flow 1: someone pings the owner -------------------------------------------------------
+  /** The offer shown to the pinger: `text` with the answer buttons under it. */
+  function offerBlocks(text: string, id: string, vars: TemplateVars<"ephemeral_away">) {
+    const button = (actionId: string, name: "ephemeral_button_notify" | "ephemeral_button_handover" | "ephemeral_button_dismiss", style?: "primary") => ({
+      type: "button" as const,
+      action_id: actionId,
+      value: id,
+      text: { type: "plain_text" as const, text: render(name, vars) },
+      ...(style ? { style } : {}),
+    });
+    return [
+      { type: "section" as const, text: { type: "mrkdwn" as const, text } },
+      {
+        type: "actions" as const,
+        elements: [
+          ...(config.pings.notifyButton ? [button(ACTION.notify, "ephemeral_button_notify")] : []),
+          button(ACTION.handover, "ephemeral_button_handover", "primary"),
+          button(ACTION.dismiss, "ephemeral_button_dismiss"),
+        ],
+      },
+    ];
+  }
+
+  /**
+   * Tells the owner about a ping, wherever approvals go. True as soon as one message is delivered
+   * (Slack's client can spend a long time retrying); false if none of them were.
+   */
+  async function notifyOwner(p: PingInfo): Promise<boolean> {
+    const vars = pingVars(p);
+    const sends: Promise<unknown>[] = [];
+    if (botDm) sends.push(client.chat.postMessage({ channel: botDm, text: render("owner_notification", vars, { slack: true }), unfurl_links: false }));
+    if (telegram) sends.push(telegram.send(render("owner_notification", vars)));
+    for (const s of sends) s.catch((e: unknown) => log.error("couldn't send notification", { error: String(e) }));
+    return Promise.any(sends).then(
+      () => true,
+      () => false,
+    );
+  }
+
   async function handlePing(msg: SlackMessage): Promise<void> {
     if (!state.markSeen(`${msg.channel}:${msg.ts}`)) return;
     if (!(await allowedHere(msg)) || !(await ownerAway())) return;
@@ -444,16 +483,7 @@ export async function startLocum(
       user: requesterId,
       ...(msg.thread_ts ? { thread_ts: msg.thread_ts } : {}),
       text,
-      blocks: [
-        { type: "section", text: { type: "mrkdwn", text } },
-        {
-          type: "actions",
-          elements: [
-            { type: "button", style: "primary", action_id: ACTION.handover, value: id, text: { type: "plain_text", text: render("ephemeral_button_handover", vars) } },
-            { type: "button", action_id: ACTION.dismiss, value: id, text: { type: "plain_text", text: render("ephemeral_button_dismiss", vars) } },
-          ],
-        },
-      ],
+      blocks: offerBlocks(text, id, vars),
     });
     log.info("offered assistant", { channel: msg.channel, ts: msg.ts, requesterId });
   }
@@ -536,6 +566,23 @@ export async function startLocum(
     const ping = state.answerPing(actionValue(body), "dismissed");
     if (!ping || ping.requesterId !== body.user.id) return;
     await respond({ replace_original: true, text: render("ephemeral_after_dismiss", pingVars(ping), { slack: true }) });
+  });
+
+  app.action(ACTION.notify, async ({ ack, body, respond }) => {
+    await ack();
+    const id = actionValue(body);
+    const ping = state.answerPing(id, "notified");
+    if (!ping || ping.requesterId !== body.user.id) return;
+    const vars = pingVars(ping);
+    if (await notifyOwner(ping)) {
+      log.info("owner notified", { channel: ping.channel, ts: ping.ts });
+      await respond({ replace_original: true, text: render("ephemeral_after_notify", vars, { slack: true }) });
+      return;
+    }
+    // Never claim it got through when it didn't: say so and keep the buttons.
+    state.reopenPing(id);
+    const text = render("ephemeral_notify_failed", vars, { slack: true });
+    await respond({ replace_original: true, text, blocks: offerBlocks(text, id, vars) });
   });
 
   for (const [action, decision] of [

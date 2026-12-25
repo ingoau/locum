@@ -28,7 +28,7 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
    - Each message is handled only once (deduplicated by channel + ts).
    - There's a per-person, per-thread cooldown (30 min by default), and a per-person limit across all threads (5 offers per 30 min by default; `pings.perUserLimit`, `pings.perUserWindowMinutes`).
    - The channel allowlist/blocklist applies.
-3. **The pinger gets an ephemeral message** in the thread where they pinged you, with **sure** and **nah** buttons. It's posted with your user token, so it works in any channel you're in, even ones the bot hasn't joined.
+3. **The pinger gets an ephemeral message** in the thread where they pinged you, with **sure** and **nah** buttons (and optionally a [notify button](#notify-button)). It's posted with your user token, so it works in any channel you're in, even ones the bot hasn't joined.
 4. **If they click "sure"**, their ephemeral changes to "ok, sent it on". You then get an **approval request** showing who asked, where, a link, and a preview of their message, with **Approve**, **Approve with message** and **Ignore** buttons.
    - It arrives as a **Slack DM from the bot** (on by default; `SLACK_APPROVALS=false` turns it off) and/or on **Telegram** (when `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set; only messages from that chat are accepted).
    - **Approve with message** lets you type instructions or extra context for the assistant. Sending it approves the request, and your text is added to the task's prompt as your own instructions (they win over the prompt's defaults). Plain **Approve** works as before.
@@ -41,6 +41,10 @@ One Node process. One runtime dependency (`@slack/bolt`). No public URL: Slack u
 5. **If you approve**, Locum starts a T3 Code task and adds the thread link to the approval message.
 6. **Questions from the task come to Telegram.** When a task Locum started (in the last 24 hours, from a ping or `!a`) asks you something with its prompt tool, Locum forwards the question to Telegram with its options as buttons. Tap an option (for multi-select questions, tick options and tap **Done**), or reply to the message to type your own answer. Answers go back to the task once every question in the prompt has one. A question answered in T3 itself is marked as closed. Locum checks every 20 seconds (`telegram.questionPollSeconds`, env `LOCUM_QUESTION_POLL_SECONDS`; 0 turns it off).
    - **Permission approvals aren't forwarded.** T3's MCP endpoint can list and answer a thread's questions, but not its permission requests (approving a command or edit); only T3's own app can. Run tasks in a mode that doesn't stop for approvals (`auto`, the default) if you want to handle everything from Telegram.
+
+#### Notify button
+
+Set `pings.notifyButton` (`LOCUM_NOTIFY_BUTTON=true`) to add a third button, first in the row, for things that need you rather than your assistant. It's off by default. Clicking it sends you a message with who pinged you, where, a link and a preview, in the same places approval requests go (Slack DM and/or Telegram). No task is started and there's nothing to approve. The pinger is only told you've been notified if at least one message was delivered; otherwise they're told it failed and keep the buttons.
 
 ### 2. Prefix: `!a`
 
@@ -168,7 +172,7 @@ Main env vars:
 | `LOCUM_APPROVAL_EXPIRY_HOURS` | `approvals.expiryHours` |
 | `LOCUM_AWAY_PATTERNS` | `away.statusPatterns` (comma-separated) |
 | `LOCUM_DND_COUNTS_AS_AWAY` | `away.dndCountsAsAway` |
-| `LOCUM_DM_COUNTS_AS_PING`, `LOCUM_PING_HERE`, `LOCUM_PING_CHANNEL`, `LOCUM_PING_EVERYONE`, `LOCUM_PING_USER_GROUPS`, `LOCUM_INCLUDE_EDITS`, `LOCUM_COOLDOWN_MINUTES` | `pings.*` |
+| `LOCUM_DM_COUNTS_AS_PING`, `LOCUM_PING_HERE`, `LOCUM_PING_CHANNEL`, `LOCUM_PING_EVERYONE`, `LOCUM_PING_USER_GROUPS`, `LOCUM_INCLUDE_EDITS`, `LOCUM_COOLDOWN_MINUTES`, `LOCUM_NOTIFY_BUTTON` | `pings.*` |
 | `LOCUM_CHANNEL_ALLOWLIST`, `LOCUM_CHANNEL_BLOCKLIST` | `channels.allow` / `channels.block` |
 | `LOCUM_PREFIX`, `LOCUM_DELETE_PREFIX`, `LOCUM_PREFIX_IN_DMS` | `prefix.*` |
 | `LOCUM_T3_PROJECT`, `LOCUM_T3_RUNTIME_MODE`, `LOCUM_T3_PROVIDER`, `LOCUM_T3_MODEL`, `LOCUM_T3_MODEL_OPTIONS` (`id=value,…`), `LOCUM_T3_URL`, `LOCUM_T3_COMMAND` | `launcher.*` |
@@ -183,7 +187,8 @@ Placeholders are `{{var}}`. Each template has its own allowed variables, listed 
 
 | Template | Used for |
 |---|---|
-| `ephemeral_away`, `ephemeral_button_handover`, `ephemeral_button_dismiss`, `ephemeral_after_handover`, `ephemeral_after_dismiss` | the pinger's ephemeral offer |
+| `ephemeral_away`, `ephemeral_button_handover`, `ephemeral_button_dismiss`, `ephemeral_button_notify`, `ephemeral_after_handover`, `ephemeral_after_dismiss`, `ephemeral_after_notify`, `ephemeral_notify_failed` | the pinger's ephemeral offer |
+| `owner_notification` | the message you get when someone uses the notify button |
 | `approval_request`, `approval_button_approve`, `approval_button_approve_message`, `approval_button_ignore`, `approval_message_prompt`, `approval_with_message`, `approval_already_answered`, `approval_approved`, `approval_ignored`, `approval_expired`, `approval_task_started`, `approval_task_failed` | your approval messages (Slack DM and Telegram) |
 | `prefix_task_started`, `prefix_task_failed` | your ephemeral after `!a` |
 | `question_forwarded`, `question_button_done`, `question_answered`, `question_closed`, `question_send_failed` | task questions forwarded to Telegram |
