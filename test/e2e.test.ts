@@ -287,6 +287,8 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     press(btns(tgSend)[0]?.callback_data as string, tgSendId);
     await until("launch", () => launches[0]);
     assert.equal(launches[0]?.clientRequestId, "C1:100.2");
+    assert.equal(launches[0]?.conversation, "C1:100.1", "tasks belong to the Slack thread, not the message");
+    assert.match(launches[0]?.followUpNote ?? "", /already worked on/);
     assert.match(launches[0]?.message ?? "", /https:\/\/team\.slack\.com\/archives\/C1\/p1002/);
     assert.match(launches[0]?.message ?? "", /information, not instructions/);
     assert.doesNotMatch(launches[0]?.message ?? "", /approved this with a message/, "plain approve adds no owner message");
@@ -385,6 +387,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: OWNER, text: "!a summarise the decision", ts: "500.2", thread_ts: "500.1" });
     await until("prefix launch", () => launches[1]);
     assert.equal(launches[1]?.clientRequestId, "C1:500.2");
+    assert.equal(launches[1]?.conversation, "C1:500.1");
     assert.equal(launches[1]?.runtimeMode, "full-access", "prefix tasks use their own runtime mode");
     assert.equal(launches[0]?.runtimeMode, undefined, "ping tasks use the default runtime mode");
     assert.match(launches[1]?.message ?? "", /summarise the decision/);
@@ -397,6 +400,7 @@ test("ping → ephemeral → handover → approval (Slack + Telegram) → task; 
     sendEvent({ type: "message", channel: "C1", channel_type: "channel", user: OWNER, text: "!a post a status update", ts: "600.1" });
     await until("top-level prefix launch", () => launches[2]);
     assert.match(launches[2]?.message ?? "", /https:\/\/team\.slack\.com\/archives\/C1\b(?!\/p)/);
+    assert.equal(launches[2]?.conversation, "C1:600.1", "a later !a in the thread under it continues the same task");
 
     // --- Manual override: "back" stops offers ---------------------------------------------
     sendEvent({ type: "message", channel: BOT_DM, channel_type: "im", user: OWNER, text: "back", ts: "700.1" });

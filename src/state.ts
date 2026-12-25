@@ -119,6 +119,8 @@ export class State {
         slack_channel TEXT, slack_ts TEXT, telegram_message_id INTEGER);
       CREATE TABLE IF NOT EXISTS launches (
         client_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, link TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS conversations (
+        key TEXT PRIMARY KEY, thread_id TEXT NOT NULL, link TEXT NOT NULL, updated_at INTEGER NOT NULL);
       DROP TABLE IF EXISTS offers;
       CREATE TABLE IF NOT EXISTS user_offers (user TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS questions (
@@ -215,9 +217,9 @@ export class State {
     return rows.map(toApproval);
   }
 
-  /** Threads Locum launched since `since`, newest first. */
+  /** Threads Locum launched or continued since `since`, newest first, each once. */
   launchesSince(since: number): { threadId: string; link: string }[] {
-    const rows = this.db.prepare("SELECT thread_id, link FROM launches WHERE created_at >= ? ORDER BY created_at DESC").all(since) as {
+    const rows = this.db.prepare("SELECT thread_id, link, MAX(created_at) AS at FROM launches WHERE created_at >= ? GROUP BY thread_id ORDER BY at DESC").all(since) as {
       thread_id: string;
       link: string;
     }[];
@@ -284,6 +286,16 @@ export class State {
 
   recordLaunch(clientRequestId: string, threadId: string, link: string, now = Date.now()): void {
     this.db.prepare("INSERT OR REPLACE INTO launches (client_request_id, thread_id, link, created_at) VALUES (?, ?, ?, ?)").run(clientRequestId, threadId, link, now);
+  }
+
+  /** The T3 thread that handles a Slack thread. */
+  getConversation(key: string): { threadId: string; link: string } | undefined {
+    const row = this.db.prepare("SELECT thread_id, link FROM conversations WHERE key = ?").get(key) as { thread_id: string; link: string } | undefined;
+    return row ? { threadId: row.thread_id, link: row.link } : undefined;
+  }
+
+  setConversation(key: string, threadId: string, link: string, now = Date.now()): void {
+    this.db.prepare("INSERT OR REPLACE INTO conversations (key, thread_id, link, updated_at) VALUES (?, ?, ?, ?)").run(key, threadId, link, now);
   }
 
   /** Drops dedupe/cooldown/ping rows older than `maxAgeMs`. */
