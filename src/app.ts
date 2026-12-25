@@ -163,7 +163,7 @@ export async function startLocum(
   }
 
   function common(): TemplateVars<"override_ack_auto"> {
-    return { owner_name: ownerName, owner_first_name: ownerFirstName, return_date: readOverride().returnDate ?? "" };
+    return { owner_name: ownerName, owner_first_name: ownerFirstName, owner_user_id: ownerId, return_date: readOverride().returnDate ?? "" };
   }
 
   let statusCache: { at: number; statusAway: boolean; dndActive: boolean } | undefined;

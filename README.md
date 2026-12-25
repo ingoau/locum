@@ -192,7 +192,7 @@ Placeholders are `{{var}}`. Each template has its own allowed variables, listed 
 | `label_direct_message`, `label_group_dm` | what `{{channel_name}}` says for DMs |
 | `task_title`, `task_prompt_ping`, `task_prompt_owner_message`, `task_prompt_prefix` | the T3 thread title and prompt (`task_prompt_owner_message` is added after `task_prompt_ping` when you approve with a message) |
 
-Variables include `owner_name`, `owner_first_name`, `return_date`, `requester_name`, `channel_name`, `permalink`, `message_text`, `instructions`, `owner_message`, `task_link`, and for questions `header`, `question`, `options` and `answer`. Not every template has all of them.
+Variables include `owner_name`, `owner_first_name`, `owner_user_id`, `return_date`, `requester_name`, `channel_name`, `permalink`, `message_text`, `instructions`, `owner_message`, `task_link`, and for questions `header`, `question`, `options` and `answer`. Not every template has all of them.
 
 ## Development
 

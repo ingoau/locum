@@ -12,7 +12,7 @@ test("rendering a variable with no value throws", () => {
 
 test("slack rendering escapes values but not the template", () => {
   const r = makeRenderer({ ...DEFAULT_TEMPLATES, approval_ignored: "<b>{{requester_name}}</b>" });
-  const vars = { owner_name: "", owner_first_name: "", return_date: "", requester_name: "a<b>&c", channel_name: "", permalink: "", message_text: "" };
+  const vars = { owner_name: "", owner_first_name: "", owner_user_id: "", return_date: "", requester_name: "a<b>&c", channel_name: "", permalink: "", message_text: "" };
   assert.equal(r("approval_ignored", vars, { slack: true }), "<b>a&lt;b&gt;&amp;c</b>");
   assert.equal(r("approval_ignored", vars), "<b>a<b>&c</b>");
 });
