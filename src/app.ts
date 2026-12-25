@@ -399,6 +399,8 @@ export async function startLocum(
         title: render("task_title", { ...vars, instructions: "" }),
         message,
         clientRequestId: `${p.channel}:${p.ts}`,
+        conversation: `${p.channel}:${p.threadTs}`,
+        followUpNote: render("task_prompt_follow_up", common()),
       });
       const started = { ...pingVars(p), task_link: task.link };
       await updateApproval(
@@ -513,6 +515,8 @@ export async function startLocum(
         message: render("task_prompt_prefix", vars),
         clientRequestId: `${msg.channel}:${msg.ts}`,
         runtimeMode: config.launcher.prefixRuntimeMode || undefined,
+        conversation: `${msg.channel}:${threadRoot(msg)}`,
+        followUpNote: render("task_prompt_follow_up", common()),
       });
       await ephemeral(render("prefix_task_started", { ...vars, task_link: task.link }, { slack: true }));
     } catch (e) {

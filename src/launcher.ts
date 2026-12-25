@@ -30,6 +30,13 @@ export interface LaunchRequest {
   clientRequestId: string;
   /** Overrides launcher.runtimeMode for this task. */
   runtimeMode?: RuntimeMode;
+  /**
+   * The Slack thread this belongs to (`<channel>:<thread ts>`). Later requests with the same
+   * conversation and runtime mode continue the same T3 thread.
+   */
+  conversation?: string;
+  /** Put before `message` when it continues an existing T3 thread. */
+  followUpNote?: string;
 }
 
 export interface LaunchResult {
@@ -62,6 +69,9 @@ interface StoredToken {
 }
 
 class Unauthorized extends Error {}
+
+/** T3 answered, and said no (as opposed to not being reachable). */
+export class ToolError extends Error {}
 
 export function t3ServerUrl(configured: string): string {
   if (configured) return configured.replace(/\/$/, "");
@@ -100,6 +110,8 @@ export class Launcher implements QuestionSource {
   private readonly state: State;
   private readonly url: string;
   private inflight = new Map<string, Promise<LaunchResult>>();
+  /** The last request per conversation, so requests that arrive together share one thread. */
+  private conversations = new Map<string, Promise<LaunchResult>>();
 
   constructor(cfg: Config["launcher"], state: State) {
     this.cfg = cfg;
@@ -113,16 +125,69 @@ export class Launcher implements QuestionSource {
     // Collapse concurrent duplicates (double clicks) onto one call.
     const pending = this.inflight.get(req.clientRequestId);
     if (pending) return pending;
-    const p = this.doLaunch(req).finally(() => this.inflight.delete(req.clientRequestId));
+    const p = this.continueOrLaunch(req).finally(() => this.inflight.delete(req.clientRequestId));
     this.inflight.set(req.clientRequestId, p);
     return p;
   }
 
-  private async doLaunch(req: LaunchRequest): Promise<LaunchResult> {
+  /** Continues the conversation's T3 thread if it has a usable one, else starts one. */
+  private async continueOrLaunch(req: LaunchRequest): Promise<LaunchResult> {
+    const runtimeMode = req.runtimeMode ?? this.cfg.runtimeMode;
+    if (!req.conversation) return this.doLaunch(req, runtimeMode);
+    // T3 fixes a thread's runtime mode when it's created, so each mode gets its own thread. That
+    // keeps other people's mentions out of a more permissive prefix thread.
+    const key = `${req.conversation}:${runtimeMode}`;
+    const next = async () => {
+      const existing = this.state.getConversation(key);
+      const result = (existing && (await this.sendTo(existing, req, runtimeMode))) || (await this.doLaunch(req, runtimeMode));
+      this.state.setConversation(key, result.threadId, result.link);
+      return result;
+    };
+    const previous = this.conversations.get(key);
+    const p = previous ? previous.then(next, next) : next();
+    this.conversations.set(key, p);
+    try {
+      return await p;
+    } finally {
+      if (this.conversations.get(key) === p) this.conversations.delete(key);
+    }
+  }
+
+  /** Sends `req` to an existing thread. Undefined if that thread can't be used any more. */
+  private async sendTo(existing: LaunchResult, req: LaunchRequest, runtimeMode: RuntimeMode): Promise<LaunchResult | undefined> {
+    const { threadId, link } = existing;
+    try {
+      const { thread } = (await this.callTool("t3_thread_read", { threadId, limit: 1, maxCharsPerItem: 1 })) as {
+        thread: { runtimeMode?: string; archived?: boolean };
+      };
+      // The mode can be changed in T3's own app, so check it rather than trust what we asked for.
+      if (thread.archived || thread.runtimeMode !== runtimeMode) {
+        log.info("not continuing task; starting a new one", { threadId, archived: thread.archived, runtimeMode: thread.runtimeMode, wanted: runtimeMode });
+        return undefined;
+      }
+      await this.callTool("t3_thread_send", {
+        threadId,
+        message: req.followUpNote ? `${req.followUpNote}\n\n${req.message}` : req.message,
+        mode: "auto",
+        clientRequestId: req.clientRequestId,
+      });
+    } catch (e) {
+      // Only a refusal (e.g. the thread was deleted) means a new thread is needed. If T3 couldn't
+      // be reached the message may have arrived, and starting a thread could handle it twice.
+      if (!(e instanceof ToolError)) throw e;
+      log.warn("couldn't continue task; starting a new one", { threadId, error: String(e) });
+      return undefined;
+    }
+    this.state.recordLaunch(req.clientRequestId, threadId, link);
+    log.info("task continued", { threadId, link, clientRequestId: req.clientRequestId });
+    return { threadId, link };
+  }
+
+  private async doLaunch(req: LaunchRequest, runtimeMode: RuntimeMode): Promise<LaunchResult> {
     const args: Record<string, unknown> = {
       title: req.title,
       message: req.message,
-      runtimeMode: req.runtimeMode ?? this.cfg.runtimeMode,
+      runtimeMode,
       clientRequestId: req.clientRequestId,
       ...(await this.projectArgs()),
     };
@@ -228,9 +293,9 @@ export class Launcher implements QuestionSource {
       await post({ jsonrpc: "2.0", method: "notifications/initialized" });
       const call = await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
       const msg = parseMcpBody(call.res.headers.get("content-type") ?? "", call.text);
-      if (msg.error) throw new Error(`T3 ${name} failed: ${JSON.stringify(msg.error)}`);
+      if (msg.error) throw new ToolError(`T3 ${name} failed: ${JSON.stringify(msg.error)}`);
       const result = msg.result as { isError?: boolean; structuredContent?: unknown; content?: { text?: string }[] };
-      if (result.isError) throw new Error(`T3 ${name} failed: ${result.content?.map((c) => c.text).join(" ") ?? "unknown error"}`);
+      if (result.isError) throw new ToolError(`T3 ${name} failed: ${result.content?.map((c) => c.text).join(" ") ?? "unknown error"}`);
       if (result.structuredContent !== undefined) return result.structuredContent;
       const text = result.content?.find((c) => c.text)?.text;
       return text ? JSON.parse(text) : undefined;

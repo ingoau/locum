@@ -76,6 +76,14 @@ The task is an ordinary T3 Code agent thread. Its prompt (`task_prompt_ping` or 
 
 Locum doesn't hand any Slack tokens to the task. It doesn't post replies itself either, so whatever the agent's Slack tool adds (for example its "sent using …" footer) is what people see.
 
+### One T3 thread per Slack thread
+
+Locum remembers which T3 thread handles each Slack thread. A new mention or `!a` in the same Slack thread is sent to that T3 thread, so the agent keeps its context. If the agent is still working, it gets the message mid-task or as soon as it's done. A follow-up starts with `task_prompt_follow_up`, then the usual prompt. Each mention still needs your approval.
+
+- **Each runtime mode has its own T3 thread.** T3 fixes a thread's mode when it's created. If `launcher.prefixRuntimeMode` differs from `launcher.runtimeMode`, a Slack thread with both mentions and `!a` gets two T3 threads, so other people's mentions never reach the more permissive one. If the modes are the same, everything shares one.
+- **Locum starts a new T3 thread** if the old one was deleted, archived, or switched to another mode in T3.
+- `!a` at the top level counts as the start of its own Slack thread.
+
 ### The launcher: T3's MCP API, not the `t3` CLI
 
 `src/launcher.ts` starts threads by calling T3's own `t3_thread_launch` tool on the server's MCP endpoint (`http://127.0.0.1:3773/mcp`), with:
@@ -99,9 +107,9 @@ Locum doesn't hand any Slack tokens to the task. It doesn't post replies itself 
 
 The token is stored in the state DB (mode 600) and renewed the same way when it nears expiry or gets rejected. So Locum has to run as the same user as T3 Code, with `t3` on its `PATH`.
 
-The thread link comes back from `t3_thread_launch`. If it's missing, Locum falls back to `t3_thread_read`.
+The thread link comes back from `t3_thread_launch`. If it's missing, Locum falls back to `t3_thread_read`. Follow-ups go through `t3_thread_send`.
 
-`npm run smoke:launch` starts one tiny "reply OK" thread with your settings, to check all of this end to end.
+`npm run smoke:launch` starts one tiny "reply OK" thread with your settings and sends it a follow-up, to check all of this end to end.
 
 ## Setup
 
@@ -195,7 +203,7 @@ Placeholders are `{{var}}`. Each template has its own allowed variables, listed 
 | `override_ack_away`, `override_ack_back`, `override_ack_auto` | replies to `away` / `back` / `auto` |
 | `status_override_away`, `status_override_back`, `status_auto_away`, `status_auto_available`, `button_away`, `button_back`, `button_auto`, `home_not_owner` | the away switch: App Home and Telegram |
 | `label_direct_message`, `label_group_dm` | what `{{channel_name}}` says for DMs |
-| `task_title`, `task_prompt_ping`, `task_prompt_owner_message`, `task_prompt_prefix` | the T3 thread title and prompt (`task_prompt_owner_message` is added after `task_prompt_ping` when you approve with a message) |
+| `task_title`, `task_prompt_ping`, `task_prompt_owner_message`, `task_prompt_prefix`, `task_prompt_follow_up` | the T3 thread title and prompt (`task_prompt_owner_message` is added after `task_prompt_ping` when you approve with a message; `task_prompt_follow_up` goes before the prompt when it continues an existing T3 thread) |
 
 Variables include `owner_name`, `owner_first_name`, `owner_user_id`, `return_date`, `requester_name`, `channel_name`, `permalink`, `message_text`, `instructions`, `owner_message`, `task_link`, and for questions `header`, `question`, `options` and `answer`. Not every template has all of them.
 
